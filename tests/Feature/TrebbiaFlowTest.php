@@ -30,6 +30,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -2951,12 +2952,16 @@ class TrebbiaFlowTest extends TestCase
         $business->settings()->firstOrCreate([])->update([
             'slot_interval_minutes' => 30,
             'booking_notice_minutes' => 0,
+            'notification_preferences' => [
+                'email' => true,
+                'whatsapp' => false,
+            ],
         ]);
         $service = $business->services()->create(['name' => 'Consulta propuesta', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
         $professional = $business->professionals()->create(['name' => 'Dra. Propuesta', 'is_active' => true]);
         $this->openWeekday($business, 1);
         $bookingRequest = app(BookingEngine::class)->createBookingRequest($business, [
-            'client_id' => $business->clients()->create(['name' => 'Cliente Propuesta'])->id,
+            'client_id' => $business->clients()->create(['name' => 'Cliente Propuesta', 'email' => 'propuesta@example.com'])->id,
             'service_id' => $service->id,
             'professional_id' => $professional->id,
             'starts_at' => CarbonImmutable::parse('2026-09-21 09:30', $business->timezone),
@@ -2972,6 +2977,8 @@ class TrebbiaFlowTest extends TestCase
             'source_channel' => Appointment::SOURCE_INTERNAL,
         ]);
 
+        Mail::fake();
+
         $this->actingAs($user)
             ->withSession(['business_id' => $business->id])
             ->patch(route('booking-requests.propose', $bookingRequest), [
@@ -2982,11 +2989,131 @@ class TrebbiaFlowTest extends TestCase
             ->assertRedirect()
             ->assertSessionHas('status');
 
+        Mail::assertSent(AppointmentTransactionalNotification::class, function (AppointmentTransactionalNotification $mail): bool {
+            return $mail->event === 'booking_alternative_proposed'
+                && $mail->hasTo('propuesta@example.com')
+                && str_contains($mail->actions['confirm_url'], '/propuesta/confirmar')
+                && str_contains($mail->actions['reject_url'], '/propuesta/rechazar');
+        });
+
         $bookingRequest->refresh();
         $this->assertSame(BookingRequest::STATUS_PENDING, $bookingRequest->status);
         $this->assertNull($bookingRequest->appointment_id);
         $this->assertSame('proposed', $bookingRequest->source_metadata['alternative_proposal']['status']);
         $this->assertSame($professional->id, $bookingRequest->source_metadata['alternative_proposal']['professional_id']);
+    }
+
+    public function test_client_can_confirm_alternative_proposal_from_signed_email_link(): void
+    {
+        [, $business] = $this->tenantUser();
+        $business->update(['status' => 'active']);
+        $business->settings()->firstOrCreate([])->update([
+            'slot_interval_minutes' => 30,
+            'booking_notice_minutes' => 0,
+            'notification_preferences' => [
+                'email' => true,
+                'whatsapp' => false,
+            ],
+        ]);
+        $service = $business->services()->create(['name' => 'Consulta confirmable', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Dra. Confirmable', 'is_active' => true]);
+        $this->openWeekday($business, 1);
+
+        $bookingRequest = app(BookingEngine::class)->createBookingRequest($business, [
+            'client_id' => $business->clients()->create(['name' => 'Cliente Confirma', 'email' => 'confirma@example.com'])->id,
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 09:30', $business->timezone),
+            'source_channel' => Appointment::SOURCE_PUBLIC_BOOKING,
+            'source_reference' => 'public:confirma',
+            'source_metadata' => [
+                'alternative_proposal' => [
+                    'original_starts_at' => CarbonImmutable::parse('2026-09-21 09:30', $business->timezone)->toISOString(),
+                    'proposed_starts_at' => CarbonImmutable::parse('2026-09-21 10:00', $business->timezone)->toISOString(),
+                    'professional_id' => $professional->id,
+                    'proposed_by' => null,
+                    'proposed_at' => now()->toISOString(),
+                    'status' => 'proposed',
+                ],
+            ],
+        ]);
+
+        app(BookingEngine::class)->createAppointment($business, [
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 09:00', $business->timezone),
+            'status' => Appointment::STATUS_CONFIRMED,
+            'source_channel' => Appointment::SOURCE_INTERNAL,
+        ]);
+
+        Mail::fake();
+
+        $this->get(URL::temporarySignedRoute('public-booking.proposal.confirm', now()->addDay(), [
+            'business' => $business->slug,
+            'bookingRequest' => $bookingRequest->id,
+        ]))
+            ->assertRedirect();
+
+        $bookingRequest->refresh();
+        $this->assertSame(BookingRequest::STATUS_ACCEPTED, $bookingRequest->status);
+        $this->assertSame('client_confirmed', $bookingRequest->source_metadata['alternative_proposal']['status']);
+        $this->assertDatabaseHas('appointments', [
+            'business_id' => $business->id,
+            'client_id' => $bookingRequest->client_id,
+            'professional_id' => $professional->id,
+            'service_id' => $service->id,
+            'starts_at' => '2026-09-21 10:00:00',
+            'status' => Appointment::STATUS_CONFIRMED,
+        ]);
+        Mail::assertSent(AppointmentTransactionalNotification::class, function (AppointmentTransactionalNotification $mail): bool {
+            return $mail->event === 'appointment_confirmed'
+                && $mail->hasTo('confirma@example.com');
+        });
+    }
+
+    public function test_client_can_reject_alternative_proposal_from_signed_email_link(): void
+    {
+        [, $business] = $this->tenantUser();
+        $business->update(['status' => 'active']);
+        $business->settings()->firstOrCreate([])->update([
+            'slot_interval_minutes' => 30,
+            'booking_notice_minutes' => 0,
+        ]);
+        $service = $business->services()->create(['name' => 'Consulta rechazable', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Dra. Rechazable', 'is_active' => true]);
+        $this->openWeekday($business, 1);
+
+        $bookingRequest = app(BookingEngine::class)->createBookingRequest($business, [
+            'client_id' => $business->clients()->create(['name' => 'Cliente Rechaza', 'email' => 'rechaza@example.com'])->id,
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 09:30', $business->timezone),
+            'source_channel' => Appointment::SOURCE_PUBLIC_BOOKING,
+            'source_reference' => 'public:rechaza',
+            'source_metadata' => [
+                'alternative_proposal' => [
+                    'original_starts_at' => CarbonImmutable::parse('2026-09-21 09:30', $business->timezone)->toISOString(),
+                    'proposed_starts_at' => CarbonImmutable::parse('2026-09-21 10:00', $business->timezone)->toISOString(),
+                    'professional_id' => $professional->id,
+                    'proposed_by' => null,
+                    'proposed_at' => now()->toISOString(),
+                    'status' => 'proposed',
+                ],
+            ],
+        ]);
+
+        $this->get(URL::temporarySignedRoute('public-booking.proposal.reject', now()->addDay(), [
+            'business' => $business->slug,
+            'bookingRequest' => $bookingRequest->id,
+        ]))
+            ->assertOk()
+            ->assertSee('Respuesta recibida')
+            ->assertSee('Le avisamos al negocio');
+
+        $bookingRequest->refresh();
+        $this->assertSame(BookingRequest::STATUS_REJECTED, $bookingRequest->status);
+        $this->assertSame('client_rejected', $bookingRequest->source_metadata['alternative_proposal']['status']);
+        $this->assertNull($bookingRequest->appointment_id);
     }
 
     public function test_booking_engine_returns_available_slots_and_respects_blocked_times(): void

@@ -22,6 +22,7 @@ class AppointmentTransactionalNotification extends Mailable
         public string $event,
         public string $recipientType,
         public ?array $previousSchedule = null,
+        public ?array $actions = null,
     ) {}
 
     public function envelope(): Envelope
@@ -46,6 +47,7 @@ class AppointmentTransactionalNotification extends Mailable
             'booking_requested' => 'Nueva solicitud de reserva en TREBBIA',
             'public_appointment_confirmed' => 'Nueva cita confirmada en TREBBIA',
             'appointment_confirmed' => 'Tu cita fue confirmada',
+            'booking_alternative_proposed' => 'Nuevo horario propuesto para tu cita',
             'booking_rejected' => 'Tu solicitud de reserva no fue aprobada',
             'appointment_cancelled' => 'Tu cita fue cancelada',
             'appointment_rescheduled' => 'Tu cita fue reprogramada',

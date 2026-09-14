@@ -2,6 +2,15 @@
     $isBusinessRecipient = $recipientType === 'business';
     $startsAt = $reservation->starts_at->timezone($business->timezone);
     $endsAt = $reservation->ends_at->timezone($business->timezone);
+    $proposal = $reservation instanceof \App\Models\BookingRequest
+        ? ($reservation->source_metadata['alternative_proposal'] ?? null)
+        : null;
+    $proposedStartsAt = $proposal
+        ? \Carbon\CarbonImmutable::parse($proposal['proposed_starts_at'])->setTimezone($business->timezone)
+        : null;
+    $proposedEndsAt = $proposal && $reservation->service
+        ? $proposedStartsAt->addMinutes($reservation->service->duration_minutes)
+        : null;
     $clientName = $reservation->client?->name ?? 'Cliente';
     $serviceName = $reservation->service?->name ?? 'Servicio';
     $professionalName = $reservation->professional?->name ?? 'Profesional';
@@ -10,20 +19,22 @@
         'booking_requested' => 'Nueva solicitud de reserva',
         'public_appointment_confirmed' => 'Nueva cita confirmada',
         'appointment_confirmed' => 'Tu cita fue confirmada',
+        'booking_alternative_proposed' => 'Tenemos una nueva opcion para tu cita',
         'booking_rejected' => 'Tu solicitud no fue aprobada',
         'appointment_cancelled' => 'Tu cita fue cancelada',
         'appointment_rescheduled' => 'Tu cita fue reprogramada',
-        default => 'Actualización de reserva',
+        default => 'Actualizacion de reserva',
     };
 
     $intro = match ($event) {
-        'booking_requested' => 'Un cliente acaba de solicitar una cita y necesita revisión del negocio.',
-        'public_appointment_confirmed' => 'Un cliente acaba de reservar una cita y quedó confirmada automáticamente.',
-        'appointment_confirmed' => "Hola {$clientName}, {$business->name} confirmó tu cita.",
-        'booking_rejected' => "Hola {$clientName}, {$business->name} revisó tu solicitud y no pudo aprobarla.",
-        'appointment_cancelled' => "Hola {$clientName}, {$business->name} canceló tu cita.",
-        'appointment_rescheduled' => "Hola {$clientName}, {$business->name} reprogramó tu cita.",
-        default => 'Hay una actualización relacionada con tu reserva.',
+        'booking_requested' => 'Un cliente acaba de solicitar una cita y necesita revision del negocio.',
+        'public_appointment_confirmed' => 'Un cliente acaba de reservar una cita y quedo confirmada automaticamente.',
+        'appointment_confirmed' => "Hola {$clientName}, {$business->name} confirmo tu cita.",
+        'booking_alternative_proposed' => "Hola {$clientName}, el horario solicitado ya no esta disponible. {$business->name} te propone una nueva opcion.",
+        'booking_rejected' => "Hola {$clientName}, {$business->name} reviso tu solicitud y no pudo aprobarla.",
+        'appointment_cancelled' => "Hola {$clientName}, {$business->name} cancelo tu cita.",
+        'appointment_rescheduled' => "Hola {$clientName}, {$business->name} reprogramo tu cita.",
+        default => 'Hay una actualizacion relacionada con tu reserva.',
     };
 
     $actionUrl = $isBusinessRecipient
@@ -62,6 +73,20 @@
                                 </table>
                             @endif
 
+                            @if ($event === 'booking_alternative_proposed' && $proposedStartsAt)
+                                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:20px;border:1px solid #b9dfd5;border-radius:10px;background:#edf8f5;">
+                                    <tr>
+                                        <td style="padding:16px;font-size:14px;line-height:1.7;color:#245f57;">
+                                            <strong>Horario propuesto:</strong><br>
+                                            {{ $proposedStartsAt->format('d/m/Y H:i') }}
+                                            @if ($proposedEndsAt)
+                                                - {{ $proposedEndsAt->format('H:i') }}
+                                            @endif
+                                        </td>
+                                    </tr>
+                                </table>
+                            @endif
+
                             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;border:1px solid #e1e6e0;border-radius:10px;background:#f8faf8;">
                                 <tr>
                                     <td style="padding:18px;font-size:14px;line-height:1.8;color:#334155;">
@@ -69,13 +94,18 @@
                                         <strong>Cliente:</strong> {{ $clientName }}<br>
                                         <strong>Servicio:</strong> {{ $serviceName }}<br>
                                         <strong>Profesional:</strong> {{ $professionalName }}<br>
-                                        <strong>Fecha:</strong> {{ $startsAt->format('d/m/Y') }}<br>
-                                        <strong>Hora:</strong> {{ $startsAt->format('H:i') }} - {{ $endsAt->format('H:i') }}<br>
+                                        @if ($event === 'booking_alternative_proposed')
+                                            <strong>Horario solicitado:</strong> {{ $startsAt->format('d/m/Y H:i') }} - {{ $endsAt->format('H:i') }}<br>
+                                        @else
+                                            <strong>Fecha:</strong> {{ $startsAt->format('d/m/Y') }}<br>
+                                            <strong>Hora:</strong> {{ $startsAt->format('H:i') }} - {{ $endsAt->format('H:i') }}<br>
+                                        @endif
                                         <strong>Estado:</strong>
                                         @switch($event)
-                                            @case('booking_requested') Pendiente de aprobación @break
+                                            @case('booking_requested') Pendiente de aprobacion @break
                                             @case('public_appointment_confirmed') Confirmada @break
                                             @case('appointment_confirmed') Confirmada @break
+                                            @case('booking_alternative_proposed') Esperando tu respuesta @break
                                             @case('booking_rejected') No aprobada @break
                                             @case('appointment_cancelled') Cancelada @break
                                             @case('appointment_rescheduled') Reprogramada @break
@@ -89,11 +119,16 @@
                             </table>
 
                             <p style="margin:24px 0 0;">
-                                <a href="{{ $actionUrl }}" style="display:inline-block;background:#24695f;color:#ffffff;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">{{ $actionText }}</a>
+                                @if ($event === 'booking_alternative_proposed' && $actions)
+                                    <a href="{{ $actions['confirm_url'] }}" style="display:inline-block;background:#24695f;color:#ffffff;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">Confirmar nuevo horario</a>
+                                    <a href="{{ $actions['reject_url'] }}" style="display:inline-block;margin-left:8px;background:#eef2ef;color:#245f57;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">No puedo asistir</a>
+                                @else
+                                    <a href="{{ $actionUrl }}" style="display:inline-block;background:#24695f;color:#ffffff;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">{{ $actionText }}</a>
+                                @endif
                             </p>
 
                             <p style="margin:24px 0 0;color:#64748b;font-size:13px;line-height:1.6;">
-                                Este correo fue enviado automáticamente desde Notificaciones TREBBIA.
+                                Este correo fue enviado automaticamente desde Notificaciones TREBBIA.
                             </p>
                         </td>
                     </tr>

@@ -271,7 +271,7 @@ class BookingEngine
         });
     }
 
-    public function approveBookingRequest(BookingRequest $bookingRequest, int $userId, ?string $notes = null): Appointment
+    public function approveBookingRequest(BookingRequest $bookingRequest, ?int $userId, ?string $notes = null): Appointment
     {
         return DB::transaction(function () use ($bookingRequest, $userId, $notes): Appointment {
             $lockedRequest = BookingRequest::query()

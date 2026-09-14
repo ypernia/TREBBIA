@@ -63,7 +63,7 @@ class BookingRequestController extends Controller
         return back()->with('status', 'Solicitud rechazada.');
     }
 
-    public function propose(Request $request, BookingRequest $bookingRequest, BookingEngine $booking): RedirectResponse
+    public function propose(Request $request, BookingRequest $bookingRequest, BookingEngine $booking, AppointmentNotificationService $notifications): RedirectResponse
     {
         $this->authorizeTenant($bookingRequest);
         $business = app('activeBusiness');
@@ -113,6 +113,8 @@ class BookingRequestController extends Controller
             'source_metadata' => $metadata,
             'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nPropuesta enviada: ".$startsAt->format('d/m/Y H:i'))),
         ]);
+
+        $notifications->bookingAlternativeProposed($bookingRequest->refresh());
 
         return back()->with('status', 'Horario alternativo propuesto. La solicitud original sigue pendiente hasta que el cliente confirme.');
     }

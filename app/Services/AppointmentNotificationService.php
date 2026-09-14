@@ -8,6 +8,7 @@ use App\Models\BookingRequest;
 use App\Models\Business;
 use App\Models\BusinessUser;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\URL;
 use Throwable;
 
 class AppointmentNotificationService
@@ -45,6 +46,24 @@ class AppointmentNotificationService
         $this->sendToClient($bookingRequest, 'booking_rejected');
     }
 
+    public function bookingAlternativeProposed(BookingRequest $bookingRequest): void
+    {
+        $bookingRequest->loadMissing(['business', 'client', 'professional', 'service']);
+
+        $this->sendToClient($bookingRequest, 'booking_alternative_proposed', null, [
+            'confirm_url' => URL::temporarySignedRoute(
+                'public-booking.proposal.confirm',
+                now()->addDays(7),
+                [$bookingRequest->business->slug, 'bookingRequest' => $bookingRequest->id],
+            ),
+            'reject_url' => URL::temporarySignedRoute(
+                'public-booking.proposal.reject',
+                now()->addDays(7),
+                [$bookingRequest->business->slug, 'bookingRequest' => $bookingRequest->id],
+            ),
+        ]);
+    }
+
     public function appointmentCancelled(Appointment $appointment): void
     {
         $appointment->loadMissing(['business', 'client', 'professional', 'service']);
@@ -74,7 +93,7 @@ class AppointmentNotificationService
         $this->send($business, $reservation, $event, 'business', $recipients);
     }
 
-    private function sendToClient(Appointment|BookingRequest $reservation, string $event, ?array $previousSchedule = null): void
+    private function sendToClient(Appointment|BookingRequest $reservation, string $event, ?array $previousSchedule = null, ?array $actions = null): void
     {
         $business = $reservation->business;
 
@@ -88,7 +107,7 @@ class AppointmentNotificationService
             return;
         }
 
-        $this->send($business, $reservation, $event, 'client', [mb_strtolower($email)], $previousSchedule);
+        $this->send($business, $reservation, $event, 'client', [mb_strtolower($email)], $previousSchedule, $actions);
     }
 
     private function send(
@@ -98,6 +117,7 @@ class AppointmentNotificationService
         string $recipientType,
         array $recipients,
         ?array $previousSchedule = null,
+        ?array $actions = null,
     ): void {
         try {
             Mail::to($recipients)->send(new AppointmentTransactionalNotification(
@@ -106,6 +126,7 @@ class AppointmentNotificationService
                 $event,
                 $recipientType,
                 $previousSchedule,
+                $actions,
             ));
         } catch (Throwable $exception) {
             report($exception);

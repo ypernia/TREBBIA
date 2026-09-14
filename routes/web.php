@@ -52,6 +52,8 @@ Route::get('/', function () {
 Route::get('/reservar/{business:slug}', [PublicBookingController::class, 'show'])->name('public-booking.show');
 Route::post('/reservar/{business:slug}', [PublicBookingController::class, 'store'])->name('public-booking.store');
 Route::get('/reservar/{business:slug}/solicitud/{bookingRequest}', [PublicBookingController::class, 'requestConfirmation'])->name('public-booking.request-confirmation');
+Route::get('/reservar/{business:slug}/solicitud/{bookingRequest}/propuesta/confirmar', [PublicBookingController::class, 'confirmProposal'])->middleware('signed')->name('public-booking.proposal.confirm');
+Route::get('/reservar/{business:slug}/solicitud/{bookingRequest}/propuesta/rechazar', [PublicBookingController::class, 'rejectProposal'])->middleware('signed')->name('public-booking.proposal.reject');
 Route::get('/reservar/{business:slug}/confirmacion/{appointment}', [PublicBookingController::class, 'confirmation'])->name('public-booking.confirmation');
 Route::get('/terminos-y-condiciones', [LegalPageController::class, 'terms'])->name('legal.terms');
 Route::get('/politica-de-privacidad', [LegalPageController::class, 'privacy'])->name('legal.privacy');
