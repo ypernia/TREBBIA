@@ -2854,6 +2854,128 @@ class TrebbiaFlowTest extends TestCase
         $this->assertSame(1, $business->appointments()->where('starts_at', '2026-09-07 09:00:00')->count());
     }
 
+    public function test_conflicted_booking_request_shows_actionable_alternatives_without_hiding_other_requests(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->update(['status' => 'active']);
+        $business->settings()->firstOrCreate([])->update([
+            'slot_interval_minutes' => 30,
+            'booking_notice_minutes' => 0,
+            'public_booking_settings' => [
+                'allow_public_booking' => true,
+                'require_manual_confirmation' => true,
+            ],
+        ]);
+        $service = $business->services()->create(['name' => 'Fisioterapia avanzada', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Laura Agenda', 'is_active' => true]);
+        $this->openWeekday($business, 1);
+
+        $clientA = $business->clients()->create(['name' => 'Cliente A']);
+        $clientB = $business->clients()->create(['name' => 'Cliente B']);
+        $clientC = $business->clients()->create(['name' => 'Cliente C']);
+        $engine = app(BookingEngine::class);
+
+        $requestA = $engine->createBookingRequest($business, [
+            'client_id' => $clientA->id,
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 09:00', $business->timezone),
+            'source_channel' => Appointment::SOURCE_PUBLIC_BOOKING,
+            'source_reference' => 'public:a',
+        ]);
+        $requestB = $engine->createBookingRequest($business, [
+            'client_id' => $clientB->id,
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 09:30', $business->timezone),
+            'source_channel' => Appointment::SOURCE_PUBLIC_BOOKING,
+            'source_reference' => 'public:b',
+        ]);
+        $requestC = $engine->createBookingRequest($business, [
+            'client_id' => $clientC->id,
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 10:00', $business->timezone),
+            'source_channel' => Appointment::SOURCE_PUBLIC_BOOKING,
+            'source_reference' => 'public:c',
+        ]);
+
+        $this->actingAs($user)
+            ->withSession(['business_id' => $business->id])
+            ->patch(route('booking-requests.accept', $requestA))
+            ->assertRedirect();
+
+        $this->actingAs($user)
+            ->withSession(['business_id' => $business->id])
+            ->get(route('agenda.index', ['date' => '2026-09-21']))
+            ->assertOk()
+            ->assertSee('Cliente B')
+            ->assertSee('El horario solicitado ya no esta disponible')
+            ->assertSee('Proponer 21/09 10:00')
+            ->assertSee('Cliente C');
+
+        $this->actingAs($user)
+            ->withSession(['business_id' => $business->id])
+            ->patch(route('booking-requests.accept', $requestC))
+            ->assertRedirect(route('agenda.index', ['date' => '2026-09-21']));
+
+        $this->actingAs($user)
+            ->withSession(['business_id' => $business->id])
+            ->get(route('agenda.index', ['date' => '2026-09-21']))
+            ->assertOk()
+            ->assertSee('Cliente B')
+            ->assertDontSee('Proponer 21/09 10:00')
+            ->assertSee('Proponer 21/09 11:00');
+
+        $this->assertDatabaseHas('booking_requests', ['id' => $requestB->id, 'status' => BookingRequest::STATUS_PENDING]);
+        $this->assertDatabaseHas('booking_requests', ['id' => $requestC->id, 'status' => BookingRequest::STATUS_ACCEPTED]);
+    }
+
+    public function test_booking_request_can_store_alternative_proposal_without_confirming(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->update(['status' => 'active']);
+        $business->settings()->firstOrCreate([])->update([
+            'slot_interval_minutes' => 30,
+            'booking_notice_minutes' => 0,
+        ]);
+        $service = $business->services()->create(['name' => 'Consulta propuesta', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Dra. Propuesta', 'is_active' => true]);
+        $this->openWeekday($business, 1);
+        $bookingRequest = app(BookingEngine::class)->createBookingRequest($business, [
+            'client_id' => $business->clients()->create(['name' => 'Cliente Propuesta'])->id,
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 09:30', $business->timezone),
+            'source_channel' => Appointment::SOURCE_PUBLIC_BOOKING,
+            'source_reference' => 'public:propuesta',
+        ]);
+
+        app(BookingEngine::class)->createAppointment($business, [
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 09:00', $business->timezone),
+            'status' => Appointment::STATUS_CONFIRMED,
+            'source_channel' => Appointment::SOURCE_INTERNAL,
+        ]);
+
+        $this->actingAs($user)
+            ->withSession(['business_id' => $business->id])
+            ->patch(route('booking-requests.propose', $bookingRequest), [
+                'date' => '2026-09-21',
+                'starts_at' => '10:00',
+                'professional_id' => $professional->id,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('status');
+
+        $bookingRequest->refresh();
+        $this->assertSame(BookingRequest::STATUS_PENDING, $bookingRequest->status);
+        $this->assertNull($bookingRequest->appointment_id);
+        $this->assertSame('proposed', $bookingRequest->source_metadata['alternative_proposal']['status']);
+        $this->assertSame($professional->id, $bookingRequest->source_metadata['alternative_proposal']['professional_id']);
+    }
+
     public function test_booking_engine_returns_available_slots_and_respects_blocked_times(): void
     {
         [, $business] = $this->tenantUser();

@@ -7,6 +7,7 @@ use App\Models\BookingRequest;
 use App\Models\Service;
 use App\Services\AppointmentAvailabilityService;
 use App\Services\AppointmentNotificationService;
+use App\Services\AlternativeSlotFinder;
 use App\Services\BookingEngine;
 use App\Support\TimeInput;
 use Carbon\CarbonImmutable;
@@ -22,6 +23,7 @@ class AppointmentController extends Controller
     public function __construct(
         private AppointmentAvailabilityService $availability,
         private BookingEngine $booking,
+        private AlternativeSlotFinder $alternativeSlots,
         private AppointmentNotificationService $notifications,
     ) {}
 
@@ -46,13 +48,17 @@ class AppointmentController extends Controller
             ? (clone $appointmentsQuery)->whereBetween('starts_at', [$weekStart, $weekEnd])->orderBy('starts_at')->get()
             : (clone $appointmentsQuery)->whereDate('starts_at', $date)->orderBy('starts_at')->get();
         $pendingBookingRequests = $business->bookingRequests()
-            ->with(['client', 'professional', 'service'])
+            ->with(['client', 'professional', 'service', 'resource'])
             ->where('status', BookingRequest::STATUS_PENDING)
             ->where('starts_at', '>=', now())
             ->tap(fn (Builder $query) => $this->applyFilters($query, $filters))
             ->orderBy('starts_at')
             ->take(8)
             ->get();
+        $pendingBookingRequestAlternatives = $pendingBookingRequests
+            ->mapWithKeys(fn (BookingRequest $bookingRequest): array => [
+                $bookingRequest->id => $this->alternativeSlots->forBookingRequest($bookingRequest),
+            ]);
         $pendingAppointments = $appointments->where('status', Appointment::STATUS_SCHEDULED)->count();
         $contactFollowUpAppointments = $business->appointments()
             ->with(['client', 'professional', 'service'])
@@ -88,6 +94,7 @@ class AppointmentController extends Controller
             'appointments' => $appointments,
             'appointmentsByDay' => $appointments->groupBy(fn (Appointment $appointment) => $appointment->starts_at->toDateString()),
             'pendingBookingRequests' => $pendingBookingRequests,
+            'pendingBookingRequestAlternatives' => $pendingBookingRequestAlternatives,
             'upcomingBlockedTimes' => $upcomingBlockedTimes,
             'contactFollowUpAppointments' => $contactFollowUpAppointments,
             'agendaStatus' => [

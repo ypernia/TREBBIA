@@ -4,15 +4,17 @@ namespace App\Http\Controllers;
 
 use App\Models\BookingRequest;
 use App\Services\AppointmentNotificationService;
+use App\Services\AlternativeSlotFinder;
 use App\Services\BookingEngine;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class BookingRequestController extends Controller
 {
-    public function accept(Request $request, BookingRequest $bookingRequest, BookingEngine $booking, AppointmentNotificationService $notifications): RedirectResponse
+    public function accept(Request $request, BookingRequest $bookingRequest, BookingEngine $booking, AlternativeSlotFinder $alternatives, AppointmentNotificationService $notifications): RedirectResponse
     {
         $this->authorizeTenant($bookingRequest);
 
@@ -27,18 +29,11 @@ class BookingRequestController extends Controller
                 $attributes['decision_notes'] ?? null,
             );
         } catch (ValidationException $exception) {
-            $alternatives = $booking->alternativeSlots(
-                app('activeBusiness'),
-                $bookingRequest->service,
-                $bookingRequest->professional_id,
-                CarbonImmutable::parse($bookingRequest->starts_at, app('activeBusiness')->timezone),
-                $bookingRequest->resource_id,
-                $bookingRequest->starts_at->format('H:i'),
-            )->map->format('H:i')->all();
+            $availableAlternatives = $alternatives->forBookingRequest($bookingRequest->refresh());
 
             return back()
-                ->withErrors(['booking_request' => 'Ese horario ya no esta disponible. Revisa opciones antes de aprobar.'])
-                ->with('booking_request_alternatives', $alternatives)
+                ->withErrors(['booking_request' => 'Ese horario ya no esta disponible. TREBBIA encontro otros horarios que si funcionan.'])
+                ->with('booking_request_alternatives', $availableAlternatives)
                 ->with('booking_request_id', $bookingRequest->id);
         }
 
@@ -66,6 +61,60 @@ class BookingRequestController extends Controller
         $notifications->bookingRejected($rejectedRequest);
 
         return back()->with('status', 'Solicitud rechazada.');
+    }
+
+    public function propose(Request $request, BookingRequest $bookingRequest, BookingEngine $booking): RedirectResponse
+    {
+        $this->authorizeTenant($bookingRequest);
+        $business = app('activeBusiness');
+
+        $attributes = $request->validate([
+            'date' => ['required', 'date'],
+            'starts_at' => ['required', 'date_format:H:i'],
+            'professional_id' => ['required', Rule::exists('professionals', 'id')->where('business_id', $business->id)->where('is_active', true)],
+        ], [
+            'starts_at.date_format' => 'La hora propuesta debe ser valida, por ejemplo 10:00.',
+        ], [
+            'date' => 'fecha propuesta',
+            'starts_at' => 'hora propuesta',
+            'professional_id' => 'profesional propuesto',
+        ]);
+
+        if ($bookingRequest->status !== BookingRequest::STATUS_PENDING) {
+            throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
+        }
+
+        $startsAt = CarbonImmutable::parse($attributes['date'].' '.$attributes['starts_at'], $business->timezone);
+        $errors = $booking->validateSlot(
+            $business,
+            $bookingRequest->service,
+            $startsAt,
+            (int) $attributes['professional_id'],
+            $bookingRequest->resource_id,
+        );
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages([
+                'booking_request' => array_merge(['Ese horario propuesto ya no esta disponible. Recalcula alternativas antes de enviarlo.'], $errors),
+            ]);
+        }
+
+        $metadata = $bookingRequest->source_metadata ?? [];
+        $metadata['alternative_proposal'] = [
+            'original_starts_at' => $bookingRequest->starts_at->toISOString(),
+            'proposed_starts_at' => $startsAt->toISOString(),
+            'professional_id' => (int) $attributes['professional_id'],
+            'proposed_by' => $request->user()->id,
+            'proposed_at' => now()->toISOString(),
+            'status' => 'proposed',
+        ];
+
+        $bookingRequest->update([
+            'source_metadata' => $metadata,
+            'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nPropuesta enviada: ".$startsAt->format('d/m/Y H:i'))),
+        ]);
+
+        return back()->with('status', 'Horario alternativo propuesto. La solicitud original sigue pendiente hasta que el cliente confirme.');
     }
 
     private function authorizeTenant(BookingRequest $bookingRequest): void
