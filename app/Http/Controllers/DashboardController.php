@@ -15,7 +15,7 @@ class DashboardController extends Controller
     {
         $business = app('activeBusiness');
         $today = today($business->timezone);
-        $pendingRequestsQuery = $business->bookingRequests()->where('status', BookingRequest::STATUS_PENDING);
+        $pendingRequestsQuery = $business->bookingRequests()->needingBusinessDecision();
         $todayAppointmentsQuery = $business->appointments()->whereDate('starts_at', $today);
         $todayBlockedTimesQuery = $business->blockedTimes()->whereDate('starts_at', $today);
         $contactFollowUpQuery = $business->appointments()
@@ -34,7 +34,7 @@ class DashboardController extends Controller
         $attentionCount = (clone $pendingRequestsQuery)->count() + $todayPendingAppointments + (clone $contactFollowUpQuery)->count();
         $pendingBookingRequests = $business->bookingRequests()
             ->with(['client', 'professional', 'service', 'resource'])
-            ->where('status', BookingRequest::STATUS_PENDING)
+            ->needingBusinessDecision()
             ->when(request('attention') === 'today', fn (Builder $query): Builder => $query->whereDate('starts_at', $today))
             ->orderBy('starts_at')
             ->take(5)

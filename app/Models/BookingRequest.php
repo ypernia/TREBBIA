@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 
 class BookingRequest extends Model
 {
@@ -55,6 +56,17 @@ class BookingRequest extends Model
             self::STATUS_REJECTED => 'Rechazada',
             self::STATUS_EXPIRED => 'Expirada',
         ];
+    }
+
+    public function scopeNeedingBusinessDecision(Builder $query): Builder
+    {
+        return $query
+            ->where('status', self::STATUS_PENDING)
+            ->where(function (Builder $query): void {
+                $query
+                    ->whereNull('source_metadata->alternative_proposal->status')
+                    ->orWhere('source_metadata->alternative_proposal->status', '!=', 'proposed');
+            });
     }
 
     public function business()

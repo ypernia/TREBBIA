@@ -3001,6 +3001,14 @@ class TrebbiaFlowTest extends TestCase
         $this->assertNull($bookingRequest->appointment_id);
         $this->assertSame('proposed', $bookingRequest->source_metadata['alternative_proposal']['status']);
         $this->assertSame($professional->id, $bookingRequest->source_metadata['alternative_proposal']['professional_id']);
+
+        $this->actingAs($user)
+            ->withSession(['business_id' => $business->id])
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Todo en orden')
+            ->assertDontSee('Cliente Propuesta')
+            ->assertDontSee('Proponer 21/09 10:00');
     }
 
     public function test_client_can_confirm_alternative_proposal_from_signed_email_link(): void
