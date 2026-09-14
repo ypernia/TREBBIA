@@ -32,8 +32,8 @@ class BookingRequestController extends Controller
             $availableAlternatives = $alternatives->forBookingRequest($bookingRequest->refresh());
 
             return back()
-                ->withErrors(['booking_request' => 'Ese horario ya no esta disponible. TREBBIA encontro otros horarios que si funcionan.'])
-                ->with('booking_request_alternatives', $availableAlternatives)
+                ->withErrors(['booking_request' => 'El horario que solicitas ya esta tomado, pero tenemos estos espacios disponibles.'])
+                ->with('booking_request_alternatives', $alternatives->labels($availableAlternatives, $bookingRequest->business->timezone))
                 ->with('booking_request_id', $bookingRequest->id);
         }
 

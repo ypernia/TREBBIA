@@ -110,10 +110,10 @@
             @if ($errors->has('booking_request'))
                 <div class="border-b border-[#f0c9c4] bg-[#fff4f2] px-5 py-4 text-sm font-semibold text-[#8a3027]">
                     {{ $errors->first('booking_request') }}
-                    @if (session('booking_request_alternatives.same_professional'))
+                    @if (session('booking_request_alternatives'))
                         <p class="mt-2 text-[#53615d]">
                             Opciones disponibles:
-                            {{ collect(session('booking_request_alternatives.same_professional'))->take(3)->map(fn ($slot) => $slot['starts_at']->format('H:i'))->implode(' / ') }}
+                            {{ implode(' / ', session('booking_request_alternatives')) }}
                         </p>
                     @endif
                 </div>

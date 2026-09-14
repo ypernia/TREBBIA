@@ -4,13 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\Appointment;
 use App\Models\BookingRequest;
+use App\Services\AlternativeSlotFinder;
 use App\Services\BookingShareCenter;
 use App\Support\IndustryPresets;
 use Illuminate\Database\Eloquent\Builder;
 
 class DashboardController extends Controller
 {
-    public function __invoke(BookingShareCenter $shareCenter)
+    public function __invoke(BookingShareCenter $shareCenter, AlternativeSlotFinder $alternativeSlots)
     {
         $business = app('activeBusiness');
         $today = today($business->timezone);
@@ -31,6 +32,17 @@ class DashboardController extends Controller
             });
         $todayPendingAppointments = (clone $todayAppointmentsQuery)->where('status', Appointment::STATUS_SCHEDULED)->count();
         $attentionCount = (clone $pendingRequestsQuery)->count() + $todayPendingAppointments + (clone $contactFollowUpQuery)->count();
+        $pendingBookingRequests = $business->bookingRequests()
+            ->with(['client', 'professional', 'service', 'resource'])
+            ->where('status', BookingRequest::STATUS_PENDING)
+            ->when(request('attention') === 'today', fn (Builder $query): Builder => $query->whereDate('starts_at', $today))
+            ->orderBy('starts_at')
+            ->take(5)
+            ->get();
+        $pendingBookingRequestAlternatives = $pendingBookingRequests
+            ->mapWithKeys(fn (BookingRequest $bookingRequest): array => [
+                $bookingRequest->id => $alternativeSlots->forBookingRequest($bookingRequest),
+            ]);
 
         return view('dashboard', [
             'business' => $business,
@@ -90,13 +102,8 @@ class DashboardController extends Controller
                 ->orderBy('starts_at')
                 ->take(5)
                 ->get(),
-            'pendingBookingRequests' => $business->bookingRequests()
-                ->with(['client', 'professional', 'service'])
-                ->where('status', BookingRequest::STATUS_PENDING)
-                ->when(request('attention') === 'today', fn (Builder $query): Builder => $query->whereDate('starts_at', $today))
-                ->orderBy('starts_at')
-                ->take(5)
-                ->get(),
+            'pendingBookingRequests' => $pendingBookingRequests,
+            'pendingBookingRequestAlternatives' => $pendingBookingRequestAlternatives,
             'contactFollowUpAppointments' => (clone $contactFollowUpQuery)
                 ->with(['client', 'professional', 'service'])
                 ->orderBy('starts_at')

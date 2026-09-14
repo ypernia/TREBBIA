@@ -114,10 +114,66 @@
                     </div>
                     <div class="divide-y divide-[#e7ebe7]">
                         @foreach ($pendingBookingRequests as $bookingRequest)
+                            @php
+                                $availability = $pendingBookingRequestAlternatives[$bookingRequest->id] ?? null;
+                                $proposal = $bookingRequest->source_metadata['alternative_proposal'] ?? null;
+                            @endphp
                             <div class="grid gap-4 p-5 lg:grid-cols-[1fr_auto] lg:items-center">
                                 <div>
                                     <p class="font-bold">{{ $bookingRequest->starts_at->format('d/m/Y H:i') }} - {{ $bookingRequest->service?->name }}</p>
                                     <p class="mt-1 text-sm text-[#64716d]">{{ $bookingRequest->client?->name ?: 'Cliente sin asignar' }} / {{ $bookingRequest->professional?->name ?: 'Profesional sin asignar' }}</p>
+
+                                    @if ($proposal)
+                                        <div class="mt-3 rounded-md border border-[#b9dfd5] bg-[#edf8f5] p-3 text-sm text-[#245f57]">
+                                            <p class="font-bold">Horario alternativo propuesto</p>
+                                            <p class="mt-1">{{ \Carbon\CarbonImmutable::parse($proposal['proposed_starts_at'], $business->timezone)->format('d/m H:i') }}</p>
+                                        </div>
+                                    @endif
+
+                                    @if ($availability && ! $availability['is_available'])
+                                        <div class="mt-3 rounded-md border border-[#f0c9c4] bg-[#fffaf7] p-3 text-sm">
+                                            <p class="font-bold text-[#8a3027]">El horario solicitado ya esta tomado.</p>
+                                            <p class="mt-1 text-[#64716d]">Estos espacios si estan libres:</p>
+
+                                            @if ($availability['same_professional']->isNotEmpty())
+                                                <div class="mt-3 grid gap-2 sm:grid-cols-2">
+                                                    @foreach ($availability['same_professional']->take(4) as $slot)
+                                                        <form method="POST" action="{{ route('booking-requests.propose', $bookingRequest) }}">
+                                                            @csrf
+                                                            @method('PATCH')
+                                                            <input type="hidden" name="date" value="{{ $slot['starts_at']->format('Y-m-d') }}">
+                                                            <input type="hidden" name="starts_at" value="{{ $slot['starts_at']->format('H:i') }}">
+                                                            <input type="hidden" name="professional_id" value="{{ $slot['professional_id'] }}">
+                                                            <button class="w-full rounded-md border border-[#d7ddd7] bg-white px-3 py-2 text-left font-bold text-[#245f57] hover:border-[#9ec8bc]">
+                                                                Proponer {{ $slot['starts_at']->format('d/m H:i') }}
+                                                            </button>
+                                                        </form>
+                                                    @endforeach
+                                                </div>
+                                            @endif
+
+                                            @if ($availability['other_professionals']->isNotEmpty())
+                                                <div class="mt-3 grid gap-2 sm:grid-cols-2">
+                                                    @foreach ($availability['other_professionals']->take(4) as $slot)
+                                                        <form method="POST" action="{{ route('booking-requests.propose', $bookingRequest) }}">
+                                                            @csrf
+                                                            @method('PATCH')
+                                                            <input type="hidden" name="date" value="{{ $slot['starts_at']->format('Y-m-d') }}">
+                                                            <input type="hidden" name="starts_at" value="{{ $slot['starts_at']->format('H:i') }}">
+                                                            <input type="hidden" name="professional_id" value="{{ $slot['professional_id'] }}">
+                                                            <button class="w-full rounded-md border border-[#d7ddd7] bg-white px-3 py-2 text-left font-bold text-[#245f57] hover:border-[#9ec8bc]">
+                                                                {{ $slot['starts_at']->format('d/m H:i') }} - {{ $slot['professional_name'] }}
+                                                            </button>
+                                                        </form>
+                                                    @endforeach
+                                                </div>
+                                            @endif
+
+                                            @if ($availability['same_professional']->isEmpty() && $availability['other_professionals']->isEmpty())
+                                                <p class="mt-3 rounded-md border border-dashed border-[#cfd8d2] bg-white p-3 text-[#64716d]">No encontramos alternativas cercanas con las reglas actuales.</p>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </div>
                                 <div class="flex flex-col gap-2 sm:flex-row">
                                     <form method="POST" action="{{ route('booking-requests.accept', $bookingRequest) }}">

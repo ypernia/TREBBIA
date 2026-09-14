@@ -2842,9 +2842,22 @@ class TrebbiaFlowTest extends TestCase
 
         $this->actingAs($user)
             ->withSession(['business_id' => $business->id])
+            ->from(route('dashboard'))
             ->patch(route('booking-requests.accept', $bookingRequest))
-            ->assertRedirect()
-            ->assertSessionHasErrors('booking_request');
+            ->assertRedirect(route('dashboard'))
+            ->assertSessionHasErrors('booking_request')
+            ->assertSessionHas('booking_request_alternatives', ['07/09/2026 10:00', '07/09/2026 10:30', '07/09/2026 11:00', '07/09/2026 11:30', '07/09/2026 12:00']);
+
+        $this->actingAs($user)
+            ->withSession(['business_id' => $business->id])
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('El horario que solicitas ya esta tomado')
+            ->assertSee('Opciones disponibles: 07/09/2026 10:00')
+            ->assertSee('El horario solicitado ya esta tomado')
+            ->assertSee('Proponer 07/09 10:00')
+            ->assertDontSee('[{')
+            ->assertDontSee('same_day');
 
         $this->assertDatabaseHas('booking_requests', [
             'id' => $bookingRequest->id,
