@@ -209,91 +209,99 @@ class BookingEngine
             throw ValidationException::withMessages(['plan' => 'Tu membresia no permite recibir solicitudes de reserva en este momento.']);
         }
 
-        $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
-        $startsAt = $attributes['starts_at'] instanceof CarbonImmutable
-            ? $attributes['starts_at']
-            : CarbonImmutable::parse($attributes['starts_at'], $business->timezone);
-        $endsAt = $startsAt->addMinutes($service->duration_minutes);
-        $professionalId = (int) $attributes['professional_id'];
-        $resourceId = ($attributes['resource_id'] ?? null) ? (int) $attributes['resource_id'] : null;
-        $clientId = ($attributes['client_id'] ?? null) ? (int) $attributes['client_id'] : null;
-        $branchId = ($attributes['branch_id'] ?? null) ? (int) $attributes['branch_id'] : null;
-        $sourceChannel = $attributes['source_channel'] ?? Appointment::SOURCE_PUBLIC_BOOKING;
-        $idempotencyKey = $attributes['idempotency_key'] ?? $this->idempotencyKey($business, $attributes, $sourceChannel);
+        return DB::transaction(function () use ($business, $attributes): BookingRequest {
+            $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
+            $startsAt = $attributes['starts_at'] instanceof CarbonImmutable
+                ? $attributes['starts_at']
+                : CarbonImmutable::parse($attributes['starts_at'], $business->timezone);
+            $endsAt = $startsAt->addMinutes($service->duration_minutes);
+            $professionalId = (int) $attributes['professional_id'];
+            $resourceId = ($attributes['resource_id'] ?? null) ? (int) $attributes['resource_id'] : null;
+            $clientId = ($attributes['client_id'] ?? null) ? (int) $attributes['client_id'] : null;
+            $branchId = ($attributes['branch_id'] ?? null) ? (int) $attributes['branch_id'] : null;
+            $sourceChannel = $attributes['source_channel'] ?? Appointment::SOURCE_PUBLIC_BOOKING;
+            $idempotencyKey = $attributes['idempotency_key'] ?? $this->idempotencyKey($business, $attributes, $sourceChannel);
 
-        if ($idempotencyKey) {
-            $existingRequest = $business->bookingRequests()
-                ->where('idempotency_key', $idempotencyKey)
-                ->first();
+            if ($idempotencyKey) {
+                $existingRequest = $business->bookingRequests()
+                    ->where('idempotency_key', $idempotencyKey)
+                    ->first();
 
-            if ($existingRequest) {
-                return $existingRequest;
+                if ($existingRequest) {
+                    return $existingRequest;
+                }
             }
-        }
 
-        $business->professionals()->where('is_active', true)->findOrFail($professionalId);
+            $business->professionals()->where('is_active', true)->findOrFail($professionalId);
 
-        if ($clientId) {
-            $business->clients()->findOrFail($clientId);
-        }
+            if ($clientId) {
+                $business->clients()->findOrFail($clientId);
+            }
 
-        if ($resourceId) {
-            $business->resources()->where('is_active', true)->findOrFail($resourceId);
-        }
+            if ($resourceId) {
+                $business->resources()->where('is_active', true)->findOrFail($resourceId);
+            }
 
-        if ($branchId) {
-            $business->branches()->where('is_active', true)->findOrFail($branchId);
-        }
+            if ($branchId) {
+                $business->branches()->where('is_active', true)->findOrFail($branchId);
+            }
 
-        $errors = $this->availability->validate($business, $service, $startsAt, $endsAt, $professionalId, $resourceId);
+            $errors = $this->availability->validate($business, $service, $startsAt, $endsAt, $professionalId, $resourceId);
 
-        if ($errors !== []) {
-            throw ValidationException::withMessages(['starts_at' => $errors]);
-        }
+            if ($errors !== []) {
+                throw ValidationException::withMessages(['starts_at' => $errors]);
+            }
 
-        return $business->bookingRequests()->create([
-            'branch_id' => $branchId ?: $business->branches()->where('is_main', true)->value('id'),
-            'client_id' => $clientId,
-            'service_id' => $service->id,
-            'professional_id' => $professionalId,
-            'resource_id' => $resourceId,
-            'starts_at' => $startsAt,
-            'ends_at' => $endsAt,
-            'status' => BookingRequest::STATUS_PENDING,
-            'source_channel' => $sourceChannel,
-            'source_reference' => $attributes['source_reference'] ?? null,
-            'idempotency_key' => $idempotencyKey,
-            'source_metadata' => $attributes['source_metadata'] ?? null,
-            'notes' => $attributes['notes'] ?? null,
-            'requested_at' => now(),
-        ]);
+            return $business->bookingRequests()->create([
+                'branch_id' => $branchId ?: $business->branches()->where('is_main', true)->value('id'),
+                'client_id' => $clientId,
+                'service_id' => $service->id,
+                'professional_id' => $professionalId,
+                'resource_id' => $resourceId,
+                'starts_at' => $startsAt,
+                'ends_at' => $endsAt,
+                'status' => BookingRequest::STATUS_PENDING,
+                'source_channel' => $sourceChannel,
+                'source_reference' => $attributes['source_reference'] ?? null,
+                'idempotency_key' => $idempotencyKey,
+                'source_metadata' => $attributes['source_metadata'] ?? null,
+                'notes' => $attributes['notes'] ?? null,
+                'requested_at' => now(),
+            ]);
+        });
     }
 
     public function approveBookingRequest(BookingRequest $bookingRequest, int $userId, ?string $notes = null): Appointment
     {
-        if ($bookingRequest->status !== BookingRequest::STATUS_PENDING) {
-            throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
-        }
-
         return DB::transaction(function () use ($bookingRequest, $userId, $notes): Appointment {
-            $appointment = $this->createAppointment($bookingRequest->business, [
-                'branch_id' => $bookingRequest->branch_id,
-                'client_id' => $bookingRequest->client_id,
-                'service_id' => $bookingRequest->service_id,
-                'professional_id' => $bookingRequest->professional_id,
-                'resource_id' => $bookingRequest->resource_id,
-                'starts_at' => CarbonImmutable::parse($bookingRequest->starts_at, $bookingRequest->business->timezone),
+            $lockedRequest = BookingRequest::query()
+                ->with(['business', 'service'])
+                ->whereKey($bookingRequest->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedRequest->status !== BookingRequest::STATUS_PENDING) {
+                throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
+            }
+
+            $appointment = $this->createAppointment($lockedRequest->business, [
+                'branch_id' => $lockedRequest->branch_id,
+                'client_id' => $lockedRequest->client_id,
+                'service_id' => $lockedRequest->service_id,
+                'professional_id' => $lockedRequest->professional_id,
+                'resource_id' => $lockedRequest->resource_id,
+                'starts_at' => CarbonImmutable::parse($lockedRequest->starts_at, $lockedRequest->business->timezone),
                 'status' => Appointment::STATUS_CONFIRMED,
-                'source_channel' => $bookingRequest->source_channel,
-                'source_reference' => 'booking_request:'.$bookingRequest->id,
+                'source_channel' => $lockedRequest->source_channel,
+                'source_reference' => 'booking_request:'.$lockedRequest->id,
                 'source_metadata' => [
-                    ...($bookingRequest->source_metadata ?? []),
-                    'booking_request_id' => $bookingRequest->id,
+                    ...($lockedRequest->source_metadata ?? []),
+                    'booking_request_id' => $lockedRequest->id,
                 ],
-                'notes' => $bookingRequest->notes,
+                'notes' => $lockedRequest->notes,
             ]);
 
-            $bookingRequest->update([
+            $lockedRequest->update([
                 'appointment_id' => $appointment->id,
                 'status' => BookingRequest::STATUS_ACCEPTED,
                 'decided_at' => now(),
@@ -307,18 +315,93 @@ class BookingEngine
 
     public function rejectBookingRequest(BookingRequest $bookingRequest, int $userId, ?string $notes = null): BookingRequest
     {
-        if ($bookingRequest->status !== BookingRequest::STATUS_PENDING) {
-            throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
-        }
+        return DB::transaction(function () use ($bookingRequest, $userId, $notes): BookingRequest {
+            $lockedRequest = BookingRequest::query()
+                ->whereKey($bookingRequest->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $bookingRequest->update([
-            'status' => BookingRequest::STATUS_REJECTED,
-            'decided_at' => now(),
-            'decided_by' => $userId,
-            'decision_notes' => $notes,
-        ]);
+            if ($lockedRequest->status !== BookingRequest::STATUS_PENDING) {
+                throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
+            }
 
-        return $bookingRequest->refresh();
+            $lockedRequest->update([
+                'status' => BookingRequest::STATUS_REJECTED,
+                'decided_at' => now(),
+                'decided_by' => $userId,
+                'decision_notes' => $notes,
+            ]);
+
+            return $lockedRequest->refresh();
+        });
+    }
+
+    public function updateAppointment(Appointment $appointment, array $attributes): Appointment
+    {
+        return DB::transaction(function () use ($appointment, $attributes): Appointment {
+            $lockedAppointment = Appointment::query()
+                ->with(['business', 'service'])
+                ->whereKey($appointment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $business = $lockedAppointment->business;
+            $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id'] ?? $lockedAppointment->service_id);
+            $startsAt = $attributes['starts_at'] instanceof CarbonImmutable
+                ? $attributes['starts_at']
+                : CarbonImmutable::parse($attributes['starts_at'], $business->timezone);
+            $endsAt = $startsAt->addMinutes($service->duration_minutes);
+            $professionalId = (int) ($attributes['professional_id'] ?? $lockedAppointment->professional_id);
+            $resourceId = ($attributes['resource_id'] ?? null) ? (int) $attributes['resource_id'] : null;
+            $status = $attributes['status'] ?? $lockedAppointment->status;
+
+            $business->professionals()->where('is_active', true)->findOrFail($professionalId);
+
+            if ($attributes['client_id'] ?? null) {
+                $business->clients()->findOrFail($attributes['client_id']);
+            }
+
+            if ($resourceId) {
+                $business->resources()->where('is_active', true)->findOrFail($resourceId);
+            }
+
+            if ($attributes['branch_id'] ?? null) {
+                $business->branches()->where('is_active', true)->findOrFail($attributes['branch_id']);
+            }
+
+            if (in_array($status, [Appointment::STATUS_SCHEDULED, Appointment::STATUS_CONFIRMED], true)) {
+                $this->lockBookingScopes($business, $startsAt, $professionalId, $resourceId);
+
+                $errors = $this->availability->validate(
+                    $business,
+                    $service,
+                    $startsAt,
+                    $endsAt,
+                    $professionalId,
+                    $resourceId,
+                    $lockedAppointment->id,
+                );
+
+                if ($errors !== []) {
+                    throw ValidationException::withMessages(['starts_at' => $errors]);
+                }
+            }
+
+            $lockedAppointment->update([
+                'branch_id' => $attributes['branch_id'] ?? $lockedAppointment->branch_id,
+                'client_id' => $attributes['client_id'] ?? $lockedAppointment->client_id,
+                'service_id' => $service->id,
+                'professional_id' => $professionalId,
+                'resource_id' => $resourceId,
+                'starts_at' => $startsAt,
+                'ends_at' => $endsAt,
+                'status' => $status,
+                'source_metadata' => $attributes['source_metadata'] ?? $lockedAppointment->source_metadata,
+                'notes' => $attributes['notes'] ?? $lockedAppointment->notes,
+            ]);
+
+            return $lockedAppointment->refresh();
+        });
     }
 
     public function findOrCreateClient(Business $business, array $attributes): Client

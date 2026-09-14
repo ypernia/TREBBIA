@@ -123,6 +123,7 @@ class WhatsAppBookingConversationService
         ]);
         $service = $this->booking->service($business, $data['service_id']);
         $startsAt = CarbonImmutable::parse($data['date'].' '.$time, $business->timezone);
+        $sourceReference = $this->bookingSourceReference($business, $conversation, $data, $time);
 
         try {
             if (($settings['appointment_status'] ?? Appointment::STATUS_SCHEDULED) === Appointment::STATUS_CONFIRMED) {
@@ -133,7 +134,7 @@ class WhatsAppBookingConversationService
                     'starts_at' => $startsAt,
                     'status' => Appointment::STATUS_CONFIRMED,
                     'source_channel' => Appointment::SOURCE_WHATSAPP,
-                    'source_reference' => 'conversation:'.$conversation->id,
+                    'source_reference' => $sourceReference,
                     'source_metadata' => ['simulated' => ! str_starts_with($settings['mode'] ?? 'link', 'cloud_api')],
                 ]);
             } else {
@@ -143,7 +144,7 @@ class WhatsAppBookingConversationService
                     'professional_id' => $data['professional_id'],
                     'starts_at' => $startsAt,
                     'source_channel' => Appointment::SOURCE_WHATSAPP,
-                    'source_reference' => 'conversation:'.$conversation->id,
+                    'source_reference' => $sourceReference,
                     'source_metadata' => ['simulated' => ! str_starts_with($settings['mode'] ?? 'link', 'cloud_api')],
                 ]);
             }
@@ -183,6 +184,18 @@ class WhatsAppBookingConversationService
         }
 
         return $settings['confirmation_message']."\n\nServicio: {$appointment->service->name}\nFecha: ".$appointment->starts_at->format('d/m/Y')."\nHora: ".$appointment->starts_at->format('H:i')."\nProfesional: {$appointment->professional->name}";
+    }
+
+    private function bookingSourceReference(Business $business, Conversation $conversation, array $data, string $time): string
+    {
+        return 'conversation:'.$conversation->id.':booking:'.hash('sha256', implode('|', [
+            $business->id,
+            $conversation->id,
+            $data['service_id'] ?? '',
+            $data['professional_id'] ?? '',
+            $data['date'] ?? '',
+            $time,
+        ]));
     }
 
     private function setConversationState(Conversation $conversation, ?string $intent, string $step, array $data = []): void

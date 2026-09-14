@@ -3080,6 +3080,53 @@ class TrebbiaFlowTest extends TestCase
         ]);
     }
 
+    public function test_whatsapp_same_conversation_can_create_more_than_one_booking(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->settings()->firstOrCreate([])->update([
+            'slot_interval_minutes' => 30,
+            'booking_notice_minutes' => 0,
+            'whatsapp_settings' => [
+                'enabled' => true,
+                'phone' => '573001112233',
+                'confirmation_message' => 'Tu cita quedo confirmada.',
+                'appointment_status' => 'confirmed',
+            ],
+        ]);
+        $service = $business->services()->create(['name' => 'Fisioterapia', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Laura Mora', 'is_active' => true]);
+        $service->professionals()->syncWithPivotValues([$professional->id], ['business_id' => $business->id]);
+        $this->openWeekday($business, 1);
+
+        foreach ([
+            'Quiero agendar fisioterapia con Laura el 2026-09-07 a las 9',
+            'Quiero agendar fisioterapia con Laura el 2026-09-07 a las 10',
+        ] as $body) {
+            $this->actingAs($user)
+                ->withSession(['business_id' => $business->id])
+                ->post(route('whatsapp-simulator.store'), [
+                    'phone' => '573001112233',
+                    'name' => 'Ana WhatsApp',
+                    'body' => $body,
+                ])
+                ->assertRedirect();
+        }
+
+        $this->assertSame(2, $business->appointments()->where('source_channel', Appointment::SOURCE_WHATSAPP)->count());
+        $this->assertDatabaseHas('appointments', [
+            'business_id' => $business->id,
+            'starts_at' => '2026-09-07 09:00:00',
+            'source_channel' => Appointment::SOURCE_WHATSAPP,
+            'status' => Appointment::STATUS_CONFIRMED,
+        ]);
+        $this->assertDatabaseHas('appointments', [
+            'business_id' => $business->id,
+            'starts_at' => '2026-09-07 10:00:00',
+            'source_channel' => Appointment::SOURCE_WHATSAPP,
+            'status' => Appointment::STATUS_CONFIRMED,
+        ]);
+    }
+
     public function test_whatsapp_simulator_uses_next_available_slot_after_time_preference(): void
     {
         [$user, $business] = $this->tenantUser();

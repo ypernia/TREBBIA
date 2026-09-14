@@ -10,7 +10,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 class AppointmentRescheduleController extends Controller
 {
@@ -32,19 +31,6 @@ class AppointmentRescheduleController extends Controller
 
         $business = app('activeBusiness');
         $startsAt = CarbonImmutable::parse($attributes['date'].' '.TimeInput::normalize($attributes['starts_at']), $business->timezone);
-        $errors = $booking->validateSlot(
-            $business,
-            $appointment->service,
-            $startsAt,
-            $appointment->professional_id,
-            $appointment->resource_id,
-            $appointment->id,
-        );
-
-        if ($errors !== []) {
-            throw ValidationException::withMessages(['starts_at' => $errors]);
-        }
-
         $metadata = $appointment->source_metadata ?? [];
         $metadata['last_rescheduled_at'] = now()->toISOString();
         $metadata['last_rescheduled_by'] = $request->user()->id;
@@ -55,9 +41,14 @@ class AppointmentRescheduleController extends Controller
             'ends_at' => CarbonImmutable::parse($appointment->ends_at, $business->timezone),
         ];
 
-        $appointment->update([
+        $appointment = $booking->updateAppointment($appointment, [
             'starts_at' => $startsAt,
-            'ends_at' => $startsAt->addMinutes($appointment->service->duration_minutes),
+            'service_id' => $appointment->service_id,
+            'professional_id' => $appointment->professional_id,
+            'resource_id' => $appointment->resource_id,
+            'branch_id' => $appointment->branch_id,
+            'client_id' => $appointment->client_id,
+            'status' => $appointment->status,
             'source_metadata' => $metadata,
         ]);
 

@@ -148,7 +148,7 @@ class AppointmentController extends Controller
             'starts_at' => CarbonImmutable::parse($appointment->starts_at, app('activeBusiness')->timezone),
             'ends_at' => CarbonImmutable::parse($appointment->ends_at, app('activeBusiness')->timezone),
         ];
-        $appointment->update($attributes);
+        $appointment = $this->booking->updateAppointment($appointment, $attributes);
         $scheduleChanged = ! $previousSchedule['starts_at']->equalTo($appointment->starts_at)
             || ! $previousSchedule['ends_at']->equalTo($appointment->ends_at);
 
