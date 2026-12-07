@@ -75,16 +75,17 @@ class SubscriptionManager
         return $subscription->refresh()->load('plan');
     }
 
-    public function transition(Subscription $subscription, string $status, ?Plan $plan, string $reason): Subscription
+    public function transition(Subscription $subscription, string $status, ?Plan $plan, string $reason, bool $renewPeriod = true): Subscription
     {
         $fromStatus = $subscription->status;
         $fromPlanId = $subscription->plan_id;
+        $periodStart = $status === Subscription::STATUS_ACTIVE && $renewPeriod ? now() : null;
 
         $subscription->update([
             'plan_id' => $plan?->id,
             'status' => $status,
-            'current_period_started_at' => $status === Subscription::STATUS_ACTIVE ? now() : $subscription->current_period_started_at,
-            'current_period_ends_at' => $status === Subscription::STATUS_ACTIVE ? now()->addMonth() : $subscription->current_period_ends_at,
+            'current_period_started_at' => $periodStart ?? $subscription->current_period_started_at,
+            'current_period_ends_at' => $periodStart?->copy()->addMonthNoOverflow() ?? $subscription->current_period_ends_at,
             'cancelled_at' => $status === Subscription::STATUS_CANCELLED ? now() : $subscription->cancelled_at,
             'ended_at' => in_array($status, [Subscription::STATUS_EXPIRED, Subscription::STATUS_CANCELLED, Subscription::STATUS_SUSPENDED], true) ? now() : null,
         ]);

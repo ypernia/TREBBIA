@@ -2258,6 +2258,28 @@ class TrebbiaFlowTest extends TestCase
             'action' => 'subscription.updated',
             'reason' => 'Pago confirmado manualmente',
         ]);
+
+        $subscription->update(['current_period_ends_at' => now()->addDays(5)]);
+        $periodEnd = $subscription->fresh()->current_period_ends_at;
+        $index = route('admin.subscriptions.index', ['q' => $business->owner->email, 'status' => 'due_soon', 'sort' => 'due']);
+        $this->get($index.'&manage='.$subscription->id)
+            ->assertOk()
+            ->assertSee($business->name)
+            ->assertSee('Guardar cambios')
+            ->assertSee('Confirmar renovación');
+
+        $payload = [
+            'status' => Subscription::STATUS_ACTIVE,
+            'reason' => 'Revision de periodo',
+            'redirect_to' => $index,
+        ];
+        $this->patch(route('admin.subscriptions.update', $subscription), $payload + ['operation' => 'edit'])
+            ->assertRedirect($index);
+        $this->assertTrue($periodEnd->equalTo($subscription->fresh()->current_period_ends_at));
+
+        $this->patch(route('admin.subscriptions.update', $subscription), $payload + ['operation' => 'renew'])
+            ->assertRedirect($index);
+        $this->assertSame(now()->addMonthNoOverflow()->toDateString(), $subscription->fresh()->current_period_ends_at->toDateString());
     }
 
     public function test_superadmin_can_register_manual_payment_and_activate_subscription(): void
@@ -2870,6 +2892,8 @@ class TrebbiaFlowTest extends TestCase
 
     public function test_conflicted_booking_request_shows_actionable_alternatives_without_hiding_other_requests(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-09-14 09:00', 'America/Bogota'));
+
         [$user, $business] = $this->tenantUser();
         $business->update(['status' => 'active']);
         $business->settings()->firstOrCreate([])->update([
