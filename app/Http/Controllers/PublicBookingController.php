@@ -181,25 +181,19 @@ class PublicBookingController extends Controller
     public function confirmProposal(Business $business, BookingRequest $bookingRequest, AppointmentNotificationService $notifications): View|RedirectResponse
     {
         $this->authorizePublicProposal($business, $bookingRequest);
-        $bookingRequest->loadMissing(['business', 'client', 'professional', 'service']);
-        $proposal = $bookingRequest->source_metadata['alternative_proposal'] ?? null;
-
-        if ($bookingRequest->status !== BookingRequest::STATUS_PENDING || ! $proposal || ($proposal['status'] ?? null) !== 'proposed') {
-            return view('public-booking.proposal-response', [
-                'business' => $business,
-                'title' => 'Esta propuesta ya fue gestionada',
-                'message' => 'La solicitud ya no esta pendiente. Si necesitas otra cita, puedes crear una nueva reserva.',
-                'tone' => 'neutral',
-            ]);
-        }
-
-        $startsAt = CarbonImmutable::parse($proposal['proposed_starts_at'])->setTimezone($business->timezone);
-        $metadata = $bookingRequest->source_metadata ?? [];
-        $metadata['alternative_proposal']['status'] = 'client_confirmed';
-        $metadata['alternative_proposal']['client_responded_at'] = now()->toISOString();
-
         try {
-            $appointment = DB::transaction(function () use ($bookingRequest, $startsAt, $proposal, $metadata): Appointment {
+            $appointment = DB::transaction(function () use ($business, $bookingRequest): ?Appointment {
+                $bookingRequest = $this->lockPendingProposal($business, $bookingRequest);
+                if (! $bookingRequest) {
+                    return null;
+                }
+
+                $metadata = $bookingRequest->source_metadata;
+                $proposal = $metadata['alternative_proposal'];
+                $startsAt = CarbonImmutable::parse($proposal['proposed_starts_at'])->setTimezone($business->timezone);
+                $metadata['alternative_proposal']['status'] = 'client_confirmed';
+                $metadata['alternative_proposal']['client_responded_at'] = now()->toISOString();
+
                 $bookingRequest->update([
                     'professional_id' => (int) $proposal['professional_id'],
                     'starts_at' => $startsAt,
@@ -219,17 +213,26 @@ class PublicBookingController extends Controller
             ]);
         }
 
-        $notifications->appointmentConfirmed($appointment);
+        if (! $appointment) {
+            return $this->proposalAlreadyHandled($business);
+        }
+
+        $notifications->bookingAlternativeAcceptedByClient($appointment);
 
         return redirect()->route('public-booking.confirmation', [$business->slug, 'appointment' => $appointment->id]);
     }
 
-    public function rejectProposal(Business $business, BookingRequest $bookingRequest): View
+    public function rejectProposal(Business $business, BookingRequest $bookingRequest, AppointmentNotificationService $notifications): View
     {
         $this->authorizePublicProposal($business, $bookingRequest);
 
-        if ($bookingRequest->status === BookingRequest::STATUS_PENDING) {
-            $metadata = $bookingRequest->source_metadata ?? [];
+        $rejectedRequest = DB::transaction(function () use ($business, $bookingRequest): ?BookingRequest {
+            $bookingRequest = $this->lockPendingProposal($business, $bookingRequest);
+            if (! $bookingRequest) {
+                return null;
+            }
+
+            $metadata = $bookingRequest->source_metadata;
             $metadata['alternative_proposal']['status'] = 'client_rejected';
             $metadata['alternative_proposal']['client_responded_at'] = now()->toISOString();
 
@@ -240,12 +243,39 @@ class PublicBookingController extends Controller
                 'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nCliente rechazo horario alternativo.")),
                 'source_metadata' => $metadata,
             ]);
+            return $bookingRequest;
+        });
+
+        if (! $rejectedRequest) {
+            return $this->proposalAlreadyHandled($business);
         }
+
+        $notifications->bookingAlternativeRejectedByClient($rejectedRequest);
 
         return view('public-booking.proposal-response', [
             'business' => $business,
             'title' => 'Respuesta recibida',
-            'message' => 'Le avisamos al negocio que no puedes asistir en el horario propuesto. Puedes crear otra reserva cuando quieras.',
+            'message' => 'Registramos que no puedes asistir en el horario propuesto. Puedes crear otra reserva cuando quieras.',
+            'tone' => 'neutral',
+        ]);
+    }
+
+    private function lockPendingProposal(Business $business, BookingRequest $bookingRequest): ?BookingRequest
+    {
+        $lockedRequest = $business->bookingRequests()->whereKey($bookingRequest->id)->lockForUpdate()->firstOrFail();
+
+        return $lockedRequest->status === BookingRequest::STATUS_PENDING
+            && ($lockedRequest->source_metadata['alternative_proposal']['status'] ?? null) === 'proposed'
+            ? $lockedRequest
+            : null;
+    }
+
+    private function proposalAlreadyHandled(Business $business): View
+    {
+        return view('public-booking.proposal-response', [
+            'business' => $business,
+            'title' => 'Esta propuesta ya fue gestionada',
+            'message' => 'Esta propuesta ya no admite respuestas.',
             'tone' => 'neutral',
         ]);
     }

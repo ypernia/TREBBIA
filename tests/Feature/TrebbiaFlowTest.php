@@ -3080,11 +3080,11 @@ class TrebbiaFlowTest extends TestCase
 
         Mail::fake();
 
-        $this->get(URL::temporarySignedRoute('public-booking.proposal.confirm', now()->addDay(), [
+        $link = URL::temporarySignedRoute('public-booking.proposal.confirm', now()->addDay(), [
             'business' => $business->slug,
             'bookingRequest' => $bookingRequest->id,
-        ]))
-            ->assertRedirect();
+        ]);
+        $this->get($link)->assertRedirect();
 
         $bookingRequest->refresh();
         $this->assertSame(BookingRequest::STATUS_ACCEPTED, $bookingRequest->status);
@@ -3098,9 +3098,16 @@ class TrebbiaFlowTest extends TestCase
             'status' => Appointment::STATUS_CONFIRMED,
         ]);
         Mail::assertSent(AppointmentTransactionalNotification::class, function (AppointmentTransactionalNotification $mail): bool {
-            return $mail->event === 'appointment_confirmed'
-                && $mail->hasTo('confirma@example.com');
+            return $mail->event === 'booking_alternative_accepted'
+                && $mail->recipientType === 'client'
+                && $mail->hasTo('confirma@example.com')
+                && str_contains($mail->render(), '10:00 - 11:00');
         });
+        Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'booking_alternative_accepted'
+            && $mail->recipientType === 'business' && $mail->hasTo($business->owner->email)
+            && str_contains($mail->render(), '10:00 - 11:00'));
+        $this->get($link)->assertSee('Esta propuesta ya fue gestionada');
+        Mail::assertSentCount(2);
     }
 
     public function test_client_can_reject_alternative_proposal_from_signed_email_link(): void
@@ -3110,6 +3117,7 @@ class TrebbiaFlowTest extends TestCase
         $business->settings()->firstOrCreate([])->update([
             'slot_interval_minutes' => 30,
             'booking_notice_minutes' => 0,
+            'notification_preferences' => ['email' => true],
         ]);
         $service = $business->services()->create(['name' => 'Consulta rechazable', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
         $professional = $business->professionals()->create(['name' => 'Dra. Rechazable', 'is_active' => true]);
@@ -3134,18 +3142,27 @@ class TrebbiaFlowTest extends TestCase
             ],
         ]);
 
-        $this->get(URL::temporarySignedRoute('public-booking.proposal.reject', now()->addDay(), [
+        Mail::fake();
+        $link = URL::temporarySignedRoute('public-booking.proposal.reject', now()->addDay(), [
             'business' => $business->slug,
             'bookingRequest' => $bookingRequest->id,
-        ]))
+        ]);
+        $this->get($link)
             ->assertOk()
             ->assertSee('Respuesta recibida')
-            ->assertSee('Le avisamos al negocio');
+            ->assertSee('Registramos que no puedes asistir');
 
         $bookingRequest->refresh();
         $this->assertSame(BookingRequest::STATUS_REJECTED, $bookingRequest->status);
         $this->assertSame('client_rejected', $bookingRequest->source_metadata['alternative_proposal']['status']);
         $this->assertNull($bookingRequest->appointment_id);
+        Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'booking_alternative_rejected'
+            && $mail->recipientType === 'business' && $mail->hasTo($business->owner->email));
+        Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'booking_alternative_rejected'
+            && $mail->recipientType === 'client' && $mail->hasTo('rechaza@example.com')
+            && str_contains($mail->render(), '21/09/2026 10:00'));
+        $this->get($link)->assertSee('Esta propuesta ya fue gestionada');
+        Mail::assertSentCount(2);
     }
 
     public function test_booking_engine_returns_available_slots_and_respects_blocked_times(): void

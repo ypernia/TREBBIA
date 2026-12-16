@@ -48,6 +48,12 @@ class AppointmentTransactionalNotification extends Mailable
             'public_appointment_confirmed' => 'Nueva cita confirmada en TREBBIA',
             'appointment_confirmed' => 'Tu cita fue confirmada',
             'booking_alternative_proposed' => 'Nuevo horario propuesto para tu cita',
+            'booking_alternative_accepted' => $this->recipientType === 'business'
+                ? 'El cliente aceptó el nuevo horario'
+                : 'Tu cita fue confirmada',
+            'booking_alternative_rejected' => $this->recipientType === 'business'
+                ? 'El cliente rechazó el horario propuesto'
+                : 'Registramos tu respuesta al horario propuesto',
             'booking_rejected' => 'Tu solicitud de reserva no fue aprobada',
             'appointment_cancelled' => 'Tu cita fue cancelada',
             'appointment_rescheduled' => 'Tu cita fue reprogramada',

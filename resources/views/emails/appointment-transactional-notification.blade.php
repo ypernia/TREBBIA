@@ -1,7 +1,7 @@
 @php
     $isBusinessRecipient = $recipientType === 'business';
-    $startsAt = $reservation->starts_at->timezone($business->timezone);
-    $endsAt = $reservation->ends_at->timezone($business->timezone);
+    $startsAt = $reservation->starts_at;
+    $endsAt = $reservation->ends_at;
     $proposal = $reservation instanceof \App\Models\BookingRequest
         ? ($reservation->source_metadata['alternative_proposal'] ?? null)
         : null;
@@ -20,6 +20,8 @@
         'public_appointment_confirmed' => 'Nueva cita confirmada',
         'appointment_confirmed' => 'Tu cita fue confirmada',
         'booking_alternative_proposed' => 'Tenemos una nueva opcion para tu cita',
+        'booking_alternative_accepted' => $isBusinessRecipient ? 'El cliente aceptó el nuevo horario' : 'Tu cita fue confirmada',
+        'booking_alternative_rejected' => $isBusinessRecipient ? 'El cliente rechazó el horario propuesto' : 'Registramos tu respuesta',
         'booking_rejected' => 'Tu solicitud no fue aprobada',
         'appointment_cancelled' => 'Tu cita fue cancelada',
         'appointment_rescheduled' => 'Tu cita fue reprogramada',
@@ -31,6 +33,12 @@
         'public_appointment_confirmed' => 'Un cliente acaba de reservar una cita y quedo confirmada automaticamente.',
         'appointment_confirmed' => "Hola {$clientName}, {$business->name} confirmo tu cita.",
         'booking_alternative_proposed' => "Hola {$clientName}, el horario solicitado ya no esta disponible. {$business->name} te propone una nueva opcion.",
+        'booking_alternative_accepted' => $isBusinessRecipient
+            ? "{$clientName} aceptó el nuevo horario. La cita quedó confirmada en la agenda."
+            : "Hola {$clientName}, tu cita con {$business->name} quedó confirmada en el nuevo horario.",
+        'booking_alternative_rejected' => $isBusinessRecipient
+            ? "{$clientName} indicó que no puede asistir en el horario propuesto. No se creó una cita."
+            : "Hola {$clientName}, registramos que no puedes asistir en el horario propuesto por {$business->name}. No se creó una cita.",
         'booking_rejected' => "Hola {$clientName}, {$business->name} reviso tu solicitud y no pudo aprobarla.",
         'appointment_cancelled' => "Hola {$clientName}, {$business->name} cancelo tu cita.",
         'appointment_rescheduled' => "Hola {$clientName}, {$business->name} reprogramo tu cita.",
@@ -94,7 +102,9 @@
                                         <strong>Cliente:</strong> {{ $clientName }}<br>
                                         <strong>Servicio:</strong> {{ $serviceName }}<br>
                                         <strong>Profesional:</strong> {{ $professionalName }}<br>
-                                        @if ($event === 'booking_alternative_proposed')
+                                        @if ($event === 'booking_alternative_rejected' && $proposedStartsAt)
+                                            <strong>Horario propuesto:</strong> {{ $proposedStartsAt->format('d/m/Y H:i') }}<br>
+                                        @elseif ($event === 'booking_alternative_proposed')
                                             <strong>Horario solicitado:</strong> {{ $startsAt->format('d/m/Y H:i') }} - {{ $endsAt->format('H:i') }}<br>
                                         @else
                                             <strong>Fecha:</strong> {{ $startsAt->format('d/m/Y') }}<br>
@@ -104,14 +114,16 @@
                                         @switch($event)
                                             @case('booking_requested') Pendiente de aprobacion @break
                                             @case('public_appointment_confirmed') Confirmada @break
-                                            @case('appointment_confirmed') Confirmada @break
+                                            @case('appointment_confirmed')
+                                            @case('booking_alternative_accepted') Confirmada @break
+                                            @case('booking_alternative_rejected') Horario rechazado por el cliente @break
                                             @case('booking_alternative_proposed') Esperando tu respuesta @break
                                             @case('booking_rejected') No aprobada @break
                                             @case('appointment_cancelled') Cancelada @break
                                             @case('appointment_rescheduled') Reprogramada @break
                                             @default Actualizada
                                         @endswitch
-                                        @if ($reservation->notes)
+                                        @if ($reservation->notes && ! in_array($event, ['booking_alternative_accepted', 'booking_alternative_rejected'], true))
                                             <br><strong>Notas:</strong> {{ $reservation->notes }}
                                         @endif
                                     </td>

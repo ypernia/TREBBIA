@@ -64,6 +64,25 @@ class AppointmentNotificationService
         ]);
     }
 
+    public function bookingAlternativeAcceptedByClient(Appointment $appointment): void
+    {
+        $appointment->loadMissing(['business.owner', 'client', 'professional', 'service']);
+
+        $this->sendToBusiness($appointment->business, $appointment, 'booking_alternative_accepted');
+        $this->sendToClient($appointment, 'booking_alternative_accepted');
+    }
+
+    public function bookingAlternativeRejectedByClient(BookingRequest $bookingRequest): void
+    {
+        $bookingRequest->loadMissing(['business.owner', 'client', 'service']);
+        $professional = $bookingRequest->business->professionals()
+            ->find($bookingRequest->source_metadata['alternative_proposal']['professional_id']);
+        $bookingRequest->setRelation('professional', $professional);
+
+        $this->sendToBusiness($bookingRequest->business, $bookingRequest, 'booking_alternative_rejected');
+        $this->sendToClient($bookingRequest, 'booking_alternative_rejected');
+    }
+
     public function appointmentCancelled(Appointment $appointment): void
     {
         $appointment->loadMissing(['business', 'client', 'professional', 'service']);
