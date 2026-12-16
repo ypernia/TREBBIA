@@ -8,6 +8,7 @@ use App\Models\AppointmentReminder;
 use App\Models\AppointmentSlotLock;
 use App\Models\BlockedTime;
 use App\Models\BookingRequest;
+use App\Models\BookingNotification;
 use App\Models\Business;
 use App\Models\BusinessInvitation;
 use App\Models\BusinessSchedule;
@@ -3038,6 +3039,13 @@ class TrebbiaFlowTest extends TestCase
     public function test_client_can_confirm_alternative_proposal_from_signed_email_link(): void
     {
         [, $business] = $this->tenantUser();
+        $staff = User::factory()->create();
+        $business->businessUsers()->create(['user_id' => $staff->id, 'role' => BusinessUser::ROLE_RECEPTIONIST, 'is_active' => true]);
+        $assigned = User::factory()->create();
+        $unassigned = User::factory()->create();
+        foreach ([$assigned, $unassigned] as $member) {
+            $business->businessUsers()->create(['user_id' => $member->id, 'role' => BusinessUser::ROLE_PROFESSIONAL, 'is_active' => true]);
+        }
         $business->update(['status' => 'active']);
         $business->settings()->firstOrCreate([])->update([
             'slot_interval_minutes' => 30,
@@ -3048,7 +3056,7 @@ class TrebbiaFlowTest extends TestCase
             ],
         ]);
         $service = $business->services()->create(['name' => 'Consulta confirmable', 'duration_minutes' => 60, 'price_cents' => 9000000, 'is_active' => true]);
-        $professional = $business->professionals()->create(['name' => 'Dra. Confirmable', 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Dra. Confirmable', 'is_active' => true, 'user_id' => $assigned->id]);
         $this->openWeekday($business, 1);
 
         $bookingRequest = app(BookingEngine::class)->createBookingRequest($business, [
@@ -3108,6 +3116,19 @@ class TrebbiaFlowTest extends TestCase
             && str_contains($mail->render(), '10:00 - 11:00'));
         $this->get($link)->assertSee('Esta propuesta ya fue gestionada');
         Mail::assertSentCount(2);
+        $this->assertDatabaseCount('booking_notifications', 3);
+        $this->assertDatabaseMissing('booking_notifications', ['user_id' => $unassigned->id]);
+        $ownerNotice = BookingNotification::where('user_id', $business->owner->id)->firstOrFail();
+        $this->actingAs($staff)->get(route('booking-notifications.index'))
+            ->assertOk()->assertSee('Notificaciones (1 sin leer)')->assertSee('21/09/2026 10:00');
+        $this->patch(route('booking-notifications.read', $ownerNotice))->assertNotFound();
+        $this->patch(route('booking-notifications.read-all'))->assertRedirect();
+        $this->assertNull($ownerNotice->fresh()->read_at);
+        $this->get(route('booking-notifications.index'))->assertOk()->assertSee('Notificaciones (0 sin leer)');
+        $this->actingAs($assigned)->get(route('booking-notifications.index', ['type' => BookingNotification::REJECTED]))
+            ->assertOk()->assertSee('No hay notificaciones para mostrar');
+        [$otherOwner] = $this->tenantUser('Otro negocio', 'otro-negocio@example.com');
+        $this->actingAs($otherOwner)->get(route('booking-notifications.show', $ownerNotice))->assertNotFound();
     }
 
     public function test_client_can_reject_alternative_proposal_from_signed_email_link(): void
@@ -3156,6 +3177,8 @@ class TrebbiaFlowTest extends TestCase
         $this->assertSame(BookingRequest::STATUS_REJECTED, $bookingRequest->status);
         $this->assertSame('client_rejected', $bookingRequest->source_metadata['alternative_proposal']['status']);
         $this->assertNull($bookingRequest->appointment_id);
+        $notice = BookingNotification::where('booking_request_id', $bookingRequest->id)->firstOrFail();
+        $this->assertSame(BookingNotification::REJECTED, $notice->type);
         Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'booking_alternative_rejected'
             && $mail->recipientType === 'business' && $mail->hasTo($business->owner->email));
         Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'booking_alternative_rejected'
@@ -3163,6 +3186,30 @@ class TrebbiaFlowTest extends TestCase
             && str_contains($mail->render(), '21/09/2026 10:00'));
         $this->get($link)->assertSee('Esta propuesta ya fue gestionada');
         Mail::assertSentCount(2);
+        $this->actingAs($business->owner)->get(route('booking-notifications.show', $notice))
+            ->assertOk()->assertSee('Cliente rechazó el horario')->assertDontSee('Ver cita');
+        $this->patch(route('booking-notifications.read', $notice))->assertRedirect();
+        $this->assertNotNull($notice->fresh()->read_at);
+
+        $retry = $bookingRequest->replicate();
+        $metadata = $retry->source_metadata;
+        $metadata['alternative_proposal']['status'] = 'proposed';
+        $retry->forceFill([
+            'status' => BookingRequest::STATUS_PENDING,
+            'idempotency_key' => null,
+            'source_metadata' => $metadata,
+        ])->save();
+
+        Mail::shouldReceive('to')->twice()->andThrow(new \RuntimeException('SMTP unavailable'));
+        $this->get(URL::temporarySignedRoute('public-booking.proposal.reject', now()->addDay(), [
+            'business' => $business->slug,
+            'bookingRequest' => $retry->id,
+        ]))->assertOk();
+        $this->assertDatabaseHas('booking_notifications', [
+            'booking_request_id' => $retry->id,
+            'user_id' => $business->owner->id,
+            'type' => BookingNotification::REJECTED,
+        ]);
     }
 
     public function test_booking_engine_returns_available_slots_and_respects_blocked_times(): void

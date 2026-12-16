@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\AdminWhatsAppController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BookingRequestController;
+use App\Http\Controllers\BookingNotificationController;
 use App\Http\Controllers\AutomationController;
 use App\Http\Controllers\BlockedTimeController;
 use App\Http\Controllers\BusinessSetupController;
@@ -99,6 +100,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/onboarding/{step?}', [OnboardingController::class, 'show'])->name('onboarding.show');
         Route::post('/onboarding/{step}', [OnboardingController::class, 'store'])->name('onboarding.store');
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
+        Route::get('/notificaciones', [BookingNotificationController::class, 'index'])->name('booking-notifications.index');
+        Route::patch('/notificaciones', [BookingNotificationController::class, 'readAll'])->name('booking-notifications.read-all');
+        Route::patch('/notificaciones/{notification}', [BookingNotificationController::class, 'read'])->whereNumber('notification')->name('booking-notifications.read');
+        Route::get('/notificaciones/{notification}', [BookingNotificationController::class, 'show'])->whereNumber('notification')->name('booking-notifications.show');
         Route::get('/agenda/bloqueos/nuevo', [BlockedTimeController::class, 'create'])->name('blocked-times.create');
         Route::post('/agenda/bloqueos', [BlockedTimeController::class, 'store'])->name('blocked-times.store');
         Route::get('/agenda/bloqueos/{blockedTime}', [BlockedTimeController::class, 'show'])->name('blocked-times.show');

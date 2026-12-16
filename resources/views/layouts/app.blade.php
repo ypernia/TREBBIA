@@ -57,13 +57,23 @@
         </aside>
         <main class="min-w-0">
             <header class="border-b border-[#e1e6e0] bg-white px-5 py-5 sm:px-8">
-                <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0 flex-1">
                         <p class="text-sm font-semibold text-[#64716d]">@yield('eyebrow', 'Panel')</p>
                         <h1 class="text-2xl font-bold">@yield('page-title', 'Inicio')</h1>
                     </div>
                     @if (($activeBusiness ?? null)?->status === 'onboarding')
                         <a href="{{ route('onboarding.show', 'negocio') }}" class="trebbia-button trebbia-button-secondary">Completar onboarding</a>
+                    @endif
+                    @if (isset($activeBusiness, $activeSubscription) && $activeSubscription->hasOperationalAccess())
+                        @php($unreadNotices = \App\Models\BookingNotification::inbox($activeBusiness, auth()->user())->whereNull('read_at')->count())
+                        <a class="trebbia-icon-button relative shrink-0" href="{{ route('booking-notifications.index') }}"
+                            title="Notificaciones" aria-label="Notificaciones ({{ $unreadNotices }} sin leer)">
+                            <x-icon name="bell" class="size-5" />
+                            @if ($unreadNotices)
+                                <span aria-hidden="true" class="absolute -right-2 -top-2 min-w-5 rounded-full bg-[#245f57] px-1 text-center text-xs font-bold text-white">{{ $unreadNotices > 99 ? '99+' : $unreadNotices }}</span>
+                            @endif
+                        </a>
                     @endif
                 </div>
             </header>

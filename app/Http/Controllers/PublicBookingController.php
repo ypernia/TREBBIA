@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Appointment;
+use App\Models\BookingNotification;
 use App\Models\BookingRequest;
 use App\Models\Business;
 use App\Services\AppointmentNotificationService;
@@ -202,7 +203,10 @@ class PublicBookingController extends Controller
                     'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nCliente confirmo horario alternativo.")),
                 ]);
 
-                return $this->booking->approveBookingRequest($bookingRequest->refresh(), null, 'Cliente confirmo horario alternativo.');
+                $appointment = $this->booking->approveBookingRequest($bookingRequest->refresh(), null, 'Cliente confirmo horario alternativo.');
+                BookingNotification::recordProposalResponse($business, $bookingRequest, BookingNotification::ACCEPTED);
+
+                return $appointment;
             });
         } catch (ValidationException) {
             return view('public-booking.proposal-response', [
@@ -243,6 +247,8 @@ class PublicBookingController extends Controller
                 'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nCliente rechazo horario alternativo.")),
                 'source_metadata' => $metadata,
             ]);
+            BookingNotification::recordProposalResponse($business, $bookingRequest, BookingNotification::REJECTED);
+
             return $bookingRequest;
         });
 
