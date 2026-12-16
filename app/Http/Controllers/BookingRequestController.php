@@ -6,7 +6,7 @@ use App\Models\BookingRequest;
 use App\Services\AppointmentNotificationService;
 use App\Services\AlternativeSlotFinder;
 use App\Services\BookingEngine;
-use Carbon\CarbonImmutable;
+use App\Support\BookingTime;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -70,7 +70,7 @@ class BookingRequestController extends Controller
         $business = app('activeBusiness');
 
         $attributes = $request->validate([
-            'date' => ['required', 'date'],
+            'date' => ['required', 'date_format:Y-m-d'],
             'starts_at' => ['required', 'date_format:H:i'],
             'professional_id' => ['required', Rule::exists('professionals', 'id')->where('business_id', $business->id)->where('is_active', true)],
         ], [
@@ -85,7 +85,7 @@ class BookingRequestController extends Controller
             throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
         }
 
-        $startsAt = CarbonImmutable::parse($attributes['date'].' '.$attributes['starts_at'], $business->timezone);
+        $startsAt = BookingTime::local($attributes['date'], $attributes['starts_at'], $business->timezone);
         $errors = $booking->validateSlot(
             $business,
             $bookingRequest->service,
@@ -108,7 +108,7 @@ class BookingRequestController extends Controller
 
             $metadata = $bookingRequest->source_metadata ?? [];
             $metadata['alternative_proposal'] = [
-                'original_starts_at' => $bookingRequest->starts_at->toISOString(),
+                'original_starts_at' => $bookingRequest->localStart($business->timezone)->toISOString(),
                 'proposed_starts_at' => $startsAt->toISOString(),
                 'professional_id' => (int) $attributes['professional_id'],
                 'proposed_by' => $request->user()->id,

@@ -2678,6 +2678,132 @@ class TrebbiaFlowTest extends TestCase
         ]);
     }
 
+    public function test_booking_mail_agenda_and_database_use_each_business_local_clock(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-09-22 02:00:00', 'UTC'));
+
+        foreach (['America/Bogota', 'America/Mexico_City', 'Europe/Madrid', 'America/Bogota'] as $index => $zone) {
+            [$owner, $business] = $this->tenantUser('Agenda '.$index, "timezone-{$index}@example.com");
+            $business->update(['timezone' => $zone, 'status' => 'active']);
+            $business->settings()->firstOrCreate([])->update([
+                'slot_interval_minutes' => 30,
+                'booking_notice_minutes' => 0,
+                'public_booking_settings' => ['allow_public_booking' => true, 'require_manual_confirmation' => $index === 1],
+                'notification_preferences' => ['email' => true],
+            ]);
+            $service = $business->services()->create(['name' => 'Consulta Horaria', 'duration_minutes' => 60, 'is_active' => true]);
+            $professional = $business->professionals()->create(['name' => 'Profesional Horario', 'is_active' => true]);
+            $this->openWeekday($business, 1);
+            $this->openWeekday($business, 2);
+            $evening = $index < 2;
+            $date = $evening ? '2026-09-21' : '2026-09-22';
+            if ($evening) {
+                $business->schedules()->where('weekday', 1)->update(['closes_at' => '23:59:00']);
+            }
+            $time = $evening ? '22:30' : '09:00';
+            $end = $evening ? '23:30' : '10:00';
+            Mail::fake();
+
+            $this->post(route('public-booking.store', $business->slug), [
+                'service_id' => $service->id,
+                'professional_id' => $professional->id,
+                'date' => $date,
+                'starts_at' => $time,
+                'client_name' => 'Cliente Horario',
+                'client_email' => "cliente-{$index}@example.com",
+            ])->assertRedirect()->assertSessionHasNoErrors();
+
+            $this->actingAs($owner);
+            if ($index === 1) {
+                $bookingRequest = $business->bookingRequests()->firstOrFail();
+                $this->assertSame("$date $time:00", $bookingRequest->getRawOriginal('starts_at'));
+                Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'booking_requested'
+                    && str_contains($mail->render(), "$time - $end"));
+                $this->patch(route('booking-requests.accept', $bookingRequest))->assertRedirect();
+            } else {
+                Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'public_appointment_confirmed'
+                    && str_contains($mail->render(), "$time - $end"));
+            }
+
+            $appointment = $business->appointments()->firstOrFail();
+            $this->assertSame("$date $time:00", $appointment->getRawOriginal('starts_at'));
+            $this->assertSame("$date $end:00", $appointment->getRawOriginal('ends_at'));
+            Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'appointment_confirmed'
+                && str_contains($mail->render(), "$time - $end"));
+            $agenda = $index === 3 ? route('agenda.index', ['date' => $date]) : route('agenda.index');
+            $this->get($agenda)->assertOk()->assertSee('Cliente Horario')->assertSee($time)->assertSee($end);
+
+            Mail::fake();
+            $this->patch(route('agenda.reschedule', $appointment), ['date' => '2026-09-22', 'starts_at' => '11:00'])
+                ->assertRedirect()->assertSessionHasNoErrors();
+            $this->assertSame('2026-09-22 11:00:00', $appointment->fresh()->getRawOriginal('starts_at'));
+            Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'appointment_rescheduled'
+                && str_contains($mail->render(), $time) && str_contains($mail->render(), '11:00 - 12:00'));
+
+            $this->post(route('automations.reminders.schedule', $appointment), [
+                'channel' => 'email',
+                'scheduled_for' => '2026-09-22T08:30',
+            ])->assertRedirect()->assertSessionHasNoErrors();
+            $reminder = $appointment->reminders()->firstOrFail();
+            $this->assertSame('2026-09-22 08:30:00', $reminder->getRawOriginal('scheduled_for'));
+            $this->assertStringContainsString('22/09/2026 a las 11:00', $reminder->message_snapshot);
+            $this->delete(route('agenda.destroy', $appointment))->assertRedirect();
+            Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'appointment_cancelled'
+                && str_contains($mail->render(), '11:00 - 12:00'));
+        }
+    }
+
+    public function test_dst_slots_skip_missing_and_repeated_local_hours(): void
+    {
+        [, $business] = $this->tenantUser();
+        $business->update(['timezone' => 'America/New_York']);
+        $business->settings()->firstOrCreate([])->update(['booking_notice_minutes' => 0, 'slot_interval_minutes' => 30]);
+        $service = $business->services()->create(['name' => 'Consulta DST', 'duration_minutes' => 60, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Profesional DST', 'is_active' => true]);
+        $this->openWeekday($business, 7);
+        $business->schedules()->where('weekday', 7)->update(['opens_at' => '00:00:00', 'closes_at' => '05:00:00']);
+        $engine = app(BookingEngine::class);
+        $slots = fn ($date) => $engine->availableSlots($business, $service, $professional->id, CarbonImmutable::parse($date, $business->timezone))->map->format('H:i')->all();
+        $this->assertNotContains('02:30', $slots('2027-03-14'));
+        $this->assertContains('03:30', $slots('2027-03-14'));
+        $this->assertNotContains('01:30', $slots('2027-11-07'));
+        $this->assertContains('02:30', $slots('2027-11-07'));
+        $start = \App\Support\BookingTime::local('2027-03-14', '01:30', $business->timezone);
+        $this->assertSame('03:30', \App\Support\BookingTime::finish($start, 60)->format('H:i'));
+        foreach (['2027-03-14' => '02:30', '2027-11-07' => '01:30'] as $day => $time) {
+            $this->post(route('agenda.store'), [
+                'service_id' => $service->id, 'professional_id' => $professional->id,
+                'date' => $day, 'starts_at' => $time, 'status' => Appointment::STATUS_CONFIRMED,
+            ])->assertSessionHasErrors('starts_at');
+        }
+        $this->assertSame(0, $business->appointments()->count());
+    }
+
+    public function test_overnight_appointment_keeps_both_local_dates_and_blocks_the_next_day(): void
+    {
+        [, $business] = $this->tenantUser();
+        $business->update(['timezone' => 'America/Mexico_City']);
+        $business->settings()->firstOrCreate([])->update(['booking_notice_minutes' => 0, 'slot_interval_minutes' => 30]);
+        $service = $business->services()->create(['name' => 'Consulta nocturna', 'duration_minutes' => 60, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Profesional nocturno', 'is_active' => true]);
+        $engine = app(BookingEngine::class);
+        $appointment = $engine->createAppointment($business, [
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2027-01-05T05:30:00Z'),
+            'status' => Appointment::STATUS_CONFIRMED,
+        ])->fresh();
+
+        $this->assertSame('2027-01-04 23:30:00', $appointment->getRawOriginal('starts_at'));
+        $this->assertSame('2027-01-05 00:30:00', $appointment->getRawOriginal('ends_at'));
+        $this->assertSame(2, AppointmentSlotLock::where('business_id', $business->id)->count());
+        $this->assertContains('El profesional ya tiene una cita en ese horario.', $engine->validateSlot(
+            $business, $service, CarbonImmutable::parse('2027-01-05 00:00', $business->timezone), $professional->id,
+        ));
+        $mail = new AppointmentTransactionalNotification($business, $appointment, 'appointment_confirmed', 'client');
+        $this->assertStringContainsString('23:30 - 05/01/2027 00:30', $mail->render());
+    }
+
     public function test_public_booking_retries_do_not_duplicate_the_same_appointment(): void
     {
         [, $business] = $this->tenantUser();
@@ -3019,7 +3145,9 @@ class TrebbiaFlowTest extends TestCase
             return $mail->event === 'booking_alternative_proposed'
                 && $mail->hasTo('propuesta@example.com')
                 && str_contains($mail->actions['confirm_url'], '/propuesta/confirmar')
-                && str_contains($mail->actions['reject_url'], '/propuesta/rechazar');
+                && str_contains($mail->actions['reject_url'], '/propuesta/rechazar')
+                && str_contains($mail->render(), '21/09/2026 10:00')
+                && str_contains($mail->render(), '21/09/2026 09:30');
         });
 
         $bookingRequest->refresh();
@@ -3048,7 +3176,7 @@ class TrebbiaFlowTest extends TestCase
         foreach ([$assigned, $unassigned] as $member) {
             $business->businessUsers()->create(['user_id' => $member->id, 'role' => BusinessUser::ROLE_PROFESSIONAL, 'is_active' => true]);
         }
-        $business->update(['status' => 'active']);
+        $business->update(['status' => 'active', 'timezone' => 'America/Mexico_City']);
         $business->settings()->firstOrCreate([])->update([
             'slot_interval_minutes' => 30,
             'booking_notice_minutes' => 0,
@@ -3137,7 +3265,7 @@ class TrebbiaFlowTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2026-09-20 09:00', 'America/Bogota'));
         [, $business] = $this->tenantUser();
-        $business->update(['status' => 'active']);
+        $business->update(['status' => 'active', 'timezone' => 'Europe/Madrid']);
         $business->settings()->firstOrCreate([])->update([
             'slot_interval_minutes' => 30,
             'booking_notice_minutes' => 0,
@@ -3407,6 +3535,7 @@ class TrebbiaFlowTest extends TestCase
     public function test_whatsapp_simulator_can_complete_a_booking_flow(): void
     {
         [$user, $business] = $this->tenantUser();
+        $business->update(['timezone' => 'America/Mexico_City']);
         $business->settings()->firstOrCreate([])->update([
             'slot_interval_minutes' => 30,
             'booking_notice_minutes' => 0,
@@ -3439,6 +3568,8 @@ class TrebbiaFlowTest extends TestCase
             'professional_id' => $professional->id,
             'source_channel' => Appointment::SOURCE_WHATSAPP,
             'status' => BookingRequest::STATUS_PENDING,
+            'starts_at' => '2026-09-07 09:00:00',
+            'ends_at' => '2026-09-07 10:00:00',
         ]);
         $this->assertDatabaseMissing('appointments', [
             'business_id' => $business->id,
@@ -3450,6 +3581,7 @@ class TrebbiaFlowTest extends TestCase
             'business_id' => $business->id,
             'state' => 'completed',
         ]);
+        $this->assertTrue($business->conversationMessages()->where('body', 'like', '%Hora: 09:00%')->exists());
     }
 
     public function test_whatsapp_simulator_understands_flexible_full_booking_message(): void

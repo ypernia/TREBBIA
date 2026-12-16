@@ -1,7 +1,7 @@
 @php
     $isBusinessRecipient = $recipientType === 'business';
-    $startsAt = $reservation->starts_at;
-    $endsAt = $reservation->ends_at;
+    $startsAt = $reservation->localStart($business->timezone);
+    $endsAt = $reservation->localEnd($business->timezone);
     $proposal = $reservation instanceof \App\Models\BookingRequest
         ? ($reservation->source_metadata['alternative_proposal'] ?? null)
         : null;
@@ -9,7 +9,7 @@
         ? \Carbon\CarbonImmutable::parse($proposal['proposed_starts_at'])->setTimezone($business->timezone)
         : null;
     $proposedEndsAt = $proposal && $reservation->service
-        ? $proposedStartsAt->addMinutes($reservation->service->duration_minutes)
+        ? \App\Support\BookingTime::finish($proposedStartsAt, $reservation->service->duration_minutes)
         : null;
     $clientName = $reservation->client?->name ?? 'Cliente';
     $serviceName = $reservation->service?->name ?? 'Servicio';
@@ -108,7 +108,7 @@
                                             <strong>Horario solicitado:</strong> {{ $startsAt->format('d/m/Y H:i') }} - {{ $endsAt->format('H:i') }}<br>
                                         @else
                                             <strong>Fecha:</strong> {{ $startsAt->format('d/m/Y') }}<br>
-                                            <strong>Hora:</strong> {{ $startsAt->format('H:i') }} - {{ $endsAt->format('H:i') }}<br>
+                                            <strong>Hora:</strong> {{ $startsAt->format('H:i') }} - {{ $startsAt->isSameDay($endsAt) ? $endsAt->format('H:i') : $endsAt->format('d/m/Y H:i') }}<br>
                                         @endif
                                         <strong>Estado:</strong>
                                         @switch($event)

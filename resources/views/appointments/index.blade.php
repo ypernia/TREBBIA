@@ -101,7 +101,7 @@
 
     <div class="mb-5 flex flex-wrap gap-2">
         <a class="rounded-md border border-[#d7ddd7] bg-white px-3 py-2 text-sm font-bold text-[#245f57]" href="{{ route('agenda.index', ['view' => $view, 'date' => $date->subDay()->format('Y-m-d')] + array_filter($filters)) }}">Anterior</a>
-        <a class="rounded-md border border-[#d7ddd7] bg-white px-3 py-2 text-sm font-bold text-[#245f57]" href="{{ route('agenda.index', ['view' => $view, 'date' => today()->format('Y-m-d')] + array_filter($filters)) }}">Hoy</a>
+        <a class="rounded-md border border-[#d7ddd7] bg-white px-3 py-2 text-sm font-bold text-[#245f57]" href="{{ route('agenda.index', ['view' => $view, 'date' => today($business->timezone)->format('Y-m-d')] + array_filter($filters)) }}">Hoy</a>
         <a class="rounded-md border border-[#d7ddd7] bg-white px-3 py-2 text-sm font-bold text-[#245f57]" href="{{ route('agenda.index', ['view' => $view, 'date' => $date->addDay()->format('Y-m-d')] + array_filter($filters)) }}">Siguiente</a>
     </div>
 

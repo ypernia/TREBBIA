@@ -13,8 +13,8 @@ class ReportController extends Controller
     public function __invoke(Request $request): View
     {
         $business = app('activeBusiness');
-        $startDate = CarbonImmutable::parse($request->input('start_date', now()->startOfMonth()->toDateString()), $business->timezone)->startOfDay();
-        $endDate = CarbonImmutable::parse($request->input('end_date', now()->endOfMonth()->toDateString()), $business->timezone)->endOfDay();
+        $startDate = CarbonImmutable::parse($request->input('start_date', now($business->timezone)->startOfMonth()->toDateString()), $business->timezone)->startOfDay();
+        $endDate = CarbonImmutable::parse($request->input('end_date', now($business->timezone)->endOfMonth()->toDateString()), $business->timezone)->endOfDay();
 
         if ($endDate->lessThan($startDate)) {
             [$startDate, $endDate] = [$endDate->startOfDay(), $startDate->endOfDay()];
@@ -39,7 +39,7 @@ class ReportController extends Controller
                 'cancelled' => $appointments->where('status', 'cancelled')->count(),
                 'estimatedRevenueCents' => $estimatedRevenueCents,
                 'averageTicketCents' => $completedAppointments->count() > 0 ? (int) round($estimatedRevenueCents / $completedAppointments->count()) : 0,
-                'newClients' => $business->clients()->whereBetween('created_at', [$startDate, $endDate])->count(),
+                'newClients' => $business->clients()->whereBetween('created_at', [$startDate->utc(), $endDate->utc()])->count(),
             ],
             'appointmentsByStatus' => $this->appointmentsByStatus($appointments),
             'topServices' => $this->topServices($appointments),
@@ -47,7 +47,7 @@ class ReportController extends Controller
             'recentClients' => $business->clients()->latest()->take(6)->get(),
             'upcomingAppointments' => $business->appointments()
                 ->with(['client', 'professional', 'service'])
-                ->where('starts_at', '>=', now())
+                ->where('starts_at', '>=', now($business->timezone))
                 ->orderBy('starts_at')
                 ->take(6)
                 ->get(),

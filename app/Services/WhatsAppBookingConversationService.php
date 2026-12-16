@@ -7,6 +7,7 @@ use App\Models\Appointment;
 use App\Models\Business;
 use App\Models\Conversation;
 use Carbon\CarbonImmutable;
+use App\Support\BookingTime;
 use Illuminate\Validation\ValidationException;
 
 class WhatsAppBookingConversationService
@@ -122,10 +123,10 @@ class WhatsAppBookingConversationService
             'client_phone' => $contact->phone,
         ]);
         $service = $this->booking->service($business, $data['service_id']);
-        $startsAt = CarbonImmutable::parse($data['date'].' '.$time, $business->timezone);
         $sourceReference = $this->bookingSourceReference($business, $conversation, $data, $time);
 
         try {
+            $startsAt = BookingTime::local($data['date'], $time, $business->timezone);
             if (($settings['appointment_status'] ?? Appointment::STATUS_SCHEDULED) === Appointment::STATUS_CONFIRMED) {
                 $appointment = $this->booking->createAppointment($business, [
                     'client_id' => $client->id,

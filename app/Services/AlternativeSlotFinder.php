@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\BookingRequest;
 use App\Models\Business;
 use App\Models\Service;
+use App\Support\BookingTime;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Support\Collection;
@@ -19,7 +20,7 @@ class AlternativeSlotFinder
 
         $business = $bookingRequest->business;
         $service = $bookingRequest->service;
-        $requestedAt = CarbonImmutable::parse($bookingRequest->getRawOriginal('starts_at'), $business->timezone);
+        $requestedAt = $bookingRequest->localStart($business->timezone);
         $resourceId = $bookingRequest->resource_id ? (int) $bookingRequest->resource_id : null;
         $searchFrom = ($bookingRequest->source_metadata['alternative_proposal']['status'] ?? null) === 'expired'
             ? $requestedAt->max(CarbonImmutable::now($business->timezone))

@@ -53,8 +53,8 @@ class PlanEntitlements
 
     public function usage(Business $business): array
     {
-        $monthStart = now()->startOfMonth();
-        $monthEnd = now()->endOfMonth();
+        $monthStart = now($business->timezone)->startOfMonth();
+        $monthEnd = now($business->timezone)->endOfMonth();
 
         return [
             'monthly_appointments' => $business->appointments()->whereBetween('starts_at', [$monthStart, $monthEnd])->count(),

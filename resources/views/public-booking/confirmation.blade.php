@@ -14,6 +14,8 @@
     @php
         $reservation = $bookingRequest ?? $appointment;
         $isRequest = (bool) $bookingRequest;
+        $start = $reservation->localStart($business->timezone);
+        $end = $reservation->localEnd($business->timezone);
     @endphp
     <main class="mx-auto flex min-h-screen max-w-3xl items-center px-5 py-8 sm:px-8">
         <section class="trebbia-card w-full p-8">
@@ -27,8 +29,8 @@
                 <p><span class="font-bold text-[#18211f]">Cliente:</span> {{ $reservation->client?->name }}</p>
                 <p><span class="font-bold text-[#18211f]">Servicio:</span> {{ $reservation->service?->name }}</p>
                 <p><span class="font-bold text-[#18211f]">Profesional:</span> {{ $reservation->professional?->name }}</p>
-                <p><span class="font-bold text-[#18211f]">Fecha:</span> {{ $reservation->starts_at->format('d/m/Y') }}</p>
-                <p><span class="font-bold text-[#18211f]">Hora:</span> {{ $reservation->starts_at->format('H:i') }} - {{ $reservation->ends_at->format('H:i') }}</p>
+                <p><span class="font-bold text-[#18211f]">Fecha:</span> {{ $start->format('d/m/Y') }}</p>
+                <p><span class="font-bold text-[#18211f]">Hora:</span> {{ $start->format('H:i') }} - {{ $start->isSameDay($end) ? $end->format('H:i') : $end->format('d/m/Y H:i') }}</p>
                 <p><span class="font-bold text-[#18211f]">Estado:</span> {{ $isRequest ? 'Pendiente de aprobacion' : 'Confirmada' }}</p>
             </div>
 

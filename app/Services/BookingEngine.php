@@ -9,7 +9,9 @@ use App\Models\BookingRequest;
 use App\Models\Business;
 use App\Models\Client;
 use App\Models\Service;
+use App\Support\BookingTime;
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -78,6 +80,7 @@ class BookingEngine
 
     public function availableSlots(Business $business, Service $service, int $professionalId, CarbonImmutable $date, ?int $resourceId = null): Collection
     {
+        $date = BookingTime::fromStorage($date->toDateString(), $business->timezone);
         $settings = $business->settings()->firstOrCreate([]);
         $interval = $settings->slot_interval_minutes ?: 30;
         $schedule = $business->schedules()->where('weekday', $date->dayOfWeekIso)->first();
@@ -88,18 +91,23 @@ class BookingEngine
 
         $opensAt = $schedule?->opens_at ?? '08:00:00';
         $closesAt = $schedule?->closes_at ?? '18:00:00';
-        $cursor = CarbonImmutable::parse($date->format('Y-m-d').' '.$opensAt, $business->timezone);
-        $endOfDay = CarbonImmutable::parse($date->format('Y-m-d').' '.$closesAt, $business->timezone);
+        $day = $date->toDateString();
+        // Iterate wall-clock labels so a DST gap cannot shift the slot grid.
+        $cursor = CarbonImmutable::parse($day.' '.$opensAt, 'UTC');
+        $endOfDay = CarbonImmutable::parse($day.' '.$closesAt, 'UTC');
         $slots = collect();
 
-        while ($cursor->addMinutes($service->duration_minutes)->lessThanOrEqualTo($endOfDay)) {
-            $endsAt = $cursor->addMinutes($service->duration_minutes);
-
-            if ($this->availability->validate($business, $service, $cursor, $endsAt, $professionalId, $resourceId) === []) {
-                $slots->push($cursor);
+        for (; $cursor->lt($endOfDay); $cursor = $cursor->addMinutes($interval)) {
+            $start = BookingTime::slot($cursor->format('Y-m-d H:i:s'), $business->timezone);
+            if (! $start) {
+                continue;
             }
 
-            $cursor = $cursor->addMinutes($interval);
+            $end = BookingTime::finish($start, $service->duration_minutes);
+            if ($end->format('Y-m-d H:i:s') <= $endOfDay->format('Y-m-d H:i:s')
+                && $this->availability->validate($business, $service, $start, $end, $professionalId, $resourceId) === []) {
+                $slots->push($start);
+            }
         }
 
         return $slots;
@@ -107,11 +115,13 @@ class BookingEngine
 
     public function validateSlot(Business $business, Service $service, CarbonImmutable $startsAt, ?int $professionalId, ?int $resourceId = null, ?int $ignoreAppointmentId = null): array
     {
+        $startsAt = $startsAt->setTimezone($business->timezone);
+
         return $this->availability->validate(
             $business,
             $service,
             $startsAt,
-            $startsAt->addMinutes($service->duration_minutes),
+            BookingTime::finish($startsAt, $service->duration_minutes),
             $professionalId,
             $resourceId,
             $ignoreAppointmentId,
@@ -138,10 +148,10 @@ class BookingEngine
 
         return DB::transaction(function () use ($business, $attributes): Appointment {
             $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
-            $startsAt = $attributes['starts_at'] instanceof CarbonImmutable
-                ? $attributes['starts_at']
-                : CarbonImmutable::parse($attributes['starts_at'], $business->timezone);
-            $endsAt = $startsAt->addMinutes($service->duration_minutes);
+            $startsAt = $attributes['starts_at'] instanceof DateTimeInterface
+                ? BookingTime::fromInstant($attributes['starts_at'], $business->timezone)
+                : BookingTime::fromStorage($attributes['starts_at'], $business->timezone);
+            $endsAt = BookingTime::finish($startsAt, $service->duration_minutes);
             $professionalId = (int) $attributes['professional_id'];
             $resourceId = ($attributes['resource_id'] ?? null) ? (int) $attributes['resource_id'] : null;
             $clientId = ($attributes['client_id'] ?? null) ? (int) $attributes['client_id'] : null;
@@ -173,7 +183,7 @@ class BookingEngine
                 $business->branches()->where('is_active', true)->findOrFail($branchId);
             }
 
-            $this->lockBookingScopes($business, $startsAt, $professionalId, $resourceId);
+            $this->lockBookingScopes($business, $startsAt, $endsAt, $professionalId, $resourceId);
 
             $errors = $this->availability->validate($business, $service, $startsAt, $endsAt, $professionalId, $resourceId);
 
@@ -219,10 +229,10 @@ class BookingEngine
 
         return DB::transaction(function () use ($business, $attributes): BookingRequest {
             $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
-            $startsAt = $attributes['starts_at'] instanceof CarbonImmutable
-                ? $attributes['starts_at']
-                : CarbonImmutable::parse($attributes['starts_at'], $business->timezone);
-            $endsAt = $startsAt->addMinutes($service->duration_minutes);
+            $startsAt = $attributes['starts_at'] instanceof DateTimeInterface
+                ? BookingTime::fromInstant($attributes['starts_at'], $business->timezone)
+                : BookingTime::fromStorage($attributes['starts_at'], $business->timezone);
+            $endsAt = BookingTime::finish($startsAt, $service->duration_minutes);
             $professionalId = (int) $attributes['professional_id'];
             $resourceId = ($attributes['resource_id'] ?? null) ? (int) $attributes['resource_id'] : null;
             $clientId = ($attributes['client_id'] ?? null) ? (int) $attributes['client_id'] : null;
@@ -297,7 +307,7 @@ class BookingEngine
             }
 
             if (($lockedRequest->source_metadata['alternative_proposal']['status'] ?? null) === 'expired'
-                && CarbonImmutable::parse($lockedRequest->getRawOriginal('starts_at'), $lockedRequest->business->timezone)->isPast()) {
+                && $lockedRequest->localStart($lockedRequest->business->timezone)->isPast()) {
                 throw ValidationException::withMessages(['starts_at' => 'Elige un nuevo horario para esta solicitud.']);
             }
 
@@ -307,7 +317,7 @@ class BookingEngine
                 'service_id' => $lockedRequest->service_id,
                 'professional_id' => $lockedRequest->professional_id,
                 'resource_id' => $lockedRequest->resource_id,
-                'starts_at' => CarbonImmutable::parse($lockedRequest->starts_at, $lockedRequest->business->timezone),
+                'starts_at' => $lockedRequest->localStart($lockedRequest->business->timezone),
                 'status' => Appointment::STATUS_CONFIRMED,
                 'source_channel' => $lockedRequest->source_channel,
                 'source_reference' => 'booking_request:'.$lockedRequest->id,
@@ -364,10 +374,10 @@ class BookingEngine
 
             $business = $lockedAppointment->business;
             $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id'] ?? $lockedAppointment->service_id);
-            $startsAt = $attributes['starts_at'] instanceof CarbonImmutable
-                ? $attributes['starts_at']
-                : CarbonImmutable::parse($attributes['starts_at'], $business->timezone);
-            $endsAt = $startsAt->addMinutes($service->duration_minutes);
+            $startsAt = $attributes['starts_at'] instanceof DateTimeInterface
+                ? BookingTime::fromInstant($attributes['starts_at'], $business->timezone)
+                : BookingTime::fromStorage($attributes['starts_at'], $business->timezone);
+            $endsAt = BookingTime::finish($startsAt, $service->duration_minutes);
             $professionalId = (int) ($attributes['professional_id'] ?? $lockedAppointment->professional_id);
             $resourceId = ($attributes['resource_id'] ?? null) ? (int) $attributes['resource_id'] : null;
             $status = $attributes['status'] ?? $lockedAppointment->status;
@@ -387,7 +397,7 @@ class BookingEngine
             }
 
             if (in_array($status, [Appointment::STATUS_SCHEDULED, Appointment::STATUS_CONFIRMED], true)) {
-                $this->lockBookingScopes($business, $startsAt, $professionalId, $resourceId);
+                $this->lockBookingScopes($business, $startsAt, $endsAt, $professionalId, $resourceId);
 
                 $errors = $this->availability->validate(
                     $business,
@@ -469,24 +479,30 @@ class BookingEngine
         ]);
     }
 
-    private function lockBookingScopes(Business $business, CarbonImmutable $startsAt, int $professionalId, ?int $resourceId): void
+    private function lockBookingScopes(Business $business, CarbonImmutable $startsAt, CarbonImmutable $endsAt, int $professionalId, ?int $resourceId): void
     {
+        $days = [];
+        for ($day = $startsAt->startOfDay(); $day->lt($endsAt); $day = $day->addDay()) {
+            $days[] = $day;
+        }
+
         collect([
             ['scope' => 'professional', 'scope_id' => $professionalId],
             $resourceId ? ['scope' => 'resource', 'scope_id' => $resourceId] : null,
         ])
             ->filter()
-            ->map(fn (array $scope): array => [
+            ->flatMap(fn (array $scope): array => array_map(fn (CarbonImmutable $day): array => [
                 ...$scope,
-                'lock_key' => $this->lockKey($business, $startsAt, $scope['scope'], $scope['scope_id']),
-            ])
+                'date' => $day->toDateString(),
+                'lock_key' => $this->lockKey($business, $day, $scope['scope'], $scope['scope_id']),
+            ], $days))
             ->sortBy('lock_key')
-            ->each(function (array $scope) use ($business, $startsAt): void {
+            ->each(function (array $scope) use ($business): void {
                 $lock = AppointmentSlotLock::query()->createOrFirst(
                     ['lock_key' => $scope['lock_key']],
                     [
                         'business_id' => $business->id,
-                        'lock_date' => $startsAt->toDateString(),
+                        'lock_date' => $scope['date'],
                         'scope' => $scope['scope'],
                         'scope_id' => $scope['scope_id'],
                     ],

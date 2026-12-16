@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\AppointmentReminder;
 use App\Models\NotificationTemplate;
 use App\Services\PlanEntitlements;
+use App\Support\BookingTime;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -25,7 +26,7 @@ class AutomationController extends Controller
             'pendingAppointments' => $business->appointments()
                 ->with(['client', 'professional', 'service'])
                 ->whereIn('status', ['scheduled', 'confirmed'])
-                ->where('starts_at', '>=', now())
+                ->where('starts_at', '>=', BookingTime::now($business->timezone))
                 ->whereDoesntHave('reminders', fn ($query) => $query->whereIn('status', [AppointmentReminder::STATUS_PENDING, AppointmentReminder::STATUS_SENT]))
                 ->orderBy('starts_at')
                 ->take(10)
@@ -66,19 +67,22 @@ class AutomationController extends Controller
         $attributes = $request->validate([
             'notification_template_id' => ['nullable', Rule::exists('notification_templates', 'id')->where('business_id', $business->id)],
             'channel' => ['required', Rule::in(['manual', 'email', 'whatsapp'])],
-            'scheduled_for' => ['required', 'date'],
+            'scheduled_for' => ['required', 'date_format:Y-m-d\TH:i,Y-m-d\TH:i:s,Y-m-d H:i:s,Y-m-d H:i'],
             'notes' => ['nullable', 'string', 'max:800'],
         ]);
 
-        $template = $attributes['notification_template_id']
+        $template = ($attributes['notification_template_id'] ?? null)
             ? $business->notificationTemplates()->find($attributes['notification_template_id'])
             : $this->ensureDefaultTemplate();
+
+        [$date, $time] = explode(' ', str_replace('T', ' ', $attributes['scheduled_for']), 2);
+        $scheduledFor = BookingTime::local($date, $time, $business->timezone, 'scheduled_for');
 
         $business->appointmentReminders()->create([
             'appointment_id' => $appointment->id,
             'notification_template_id' => $template?->id,
             'channel' => $attributes['channel'],
-            'scheduled_for' => $attributes['scheduled_for'],
+            'scheduled_for' => $scheduledFor,
             'status' => AppointmentReminder::STATUS_PENDING,
             'message_snapshot' => $this->renderMessage($appointment, $template),
             'notes' => $attributes['notes'] ?? null,
@@ -137,13 +141,14 @@ class AutomationController extends Controller
     {
         $body = $template?->body ?: 'Hola {cliente}, te recordamos tu cita de {servicio} el {fecha} a las {hora}.';
         $appointment->loadMissing(['client', 'professional', 'service']);
+        $start = $appointment->localStart(app('activeBusiness')->timezone);
 
         return str($body)
             ->replace('{cliente}', $appointment->client?->name ?: 'cliente')
             ->replace('{servicio}', $appointment->service?->name ?: 'servicio')
             ->replace('{profesional}', $appointment->professional?->name ?: 'profesional')
-            ->replace('{fecha}', $appointment->starts_at->format('d/m/Y'))
-            ->replace('{hora}', $appointment->starts_at->format('H:i'))
+            ->replace('{fecha}', $start->format('d/m/Y'))
+            ->replace('{hora}', $start->format('H:i'))
             ->toString();
     }
 

@@ -8,13 +8,20 @@ use App\Models\Business;
 use App\Models\Professional;
 use App\Models\Resource;
 use App\Models\Service;
+use App\Support\BookingTime;
 use Carbon\CarbonInterface;
 
 class AppointmentAvailabilityService
 {
     public function validate(Business $business, Service $service, CarbonInterface $startsAt, CarbonInterface $endsAt, ?int $professionalId, ?int $resourceId, ?int $ignoreAppointmentId = null): array
     {
+        $startsAt = BookingTime::fromInstant($startsAt, $business->timezone);
+        $endsAt = BookingTime::fromInstant($endsAt, $business->timezone);
         $errors = [];
+
+        if (! BookingTime::uniqueLocalTime($startsAt) || ! BookingTime::uniqueLocalTime($endsAt)) {
+            return ['La cita comienza o termina en una hora ambigua debido al cambio de horario.'];
+        }
 
         if ($endsAt->lessThanOrEqualTo($startsAt)) {
             $errors[] = 'La hora final debe ser posterior a la hora inicial.';
@@ -33,7 +40,7 @@ class AppointmentAvailabilityService
             $errors[] = 'La hora inicial no coincide con el intervalo de agenda configurado.';
         }
 
-        if ($settings && $settings->booking_notice_minutes > 0 && $startsAt->lessThan(now()->addMinutes($settings->booking_notice_minutes))) {
+        if ($settings && $settings->booking_notice_minutes > 0 && $startsAt->lessThan(BookingTime::finish(BookingTime::now($business->timezone), $settings->booking_notice_minutes))) {
             $errors[] = 'La cita no cumple el aviso minimo configurado para reservar.';
         }
 
@@ -63,6 +70,9 @@ class AppointmentAvailabilityService
 
     public function hasConflicts(Business $business, CarbonInterface $startsAt, CarbonInterface $endsAt, ?int $professionalId, ?int $resourceId, ?int $ignoreAppointmentId = null): bool
     {
+        $startsAt = BookingTime::fromInstant($startsAt, $business->timezone);
+        $endsAt = BookingTime::fromInstant($endsAt, $business->timezone);
+
         return ($professionalId && $this->overlaps($business, $startsAt, $endsAt, 'professional_id', $professionalId, $ignoreAppointmentId))
             || ($resourceId && $this->overlaps($business, $startsAt, $endsAt, 'resource_id', $resourceId, $ignoreAppointmentId));
     }
@@ -105,7 +115,7 @@ class AppointmentAvailabilityService
             return false;
         }
 
-        return $startsAt->format('H:i:s') >= $schedule->starts_at
+        return $startsAt->isSameDay($endsAt) && $startsAt->format('H:i:s') >= $schedule->starts_at
             && $endsAt->format('H:i:s') <= $schedule->ends_at;
     }
 
@@ -122,7 +132,7 @@ class AppointmentAvailabilityService
             return false;
         }
 
-        return $startsAt->format('H:i:s') >= $schedule->opens_at
+        return $startsAt->isSameDay($endsAt) && $startsAt->format('H:i:s') >= $schedule->opens_at
             && $endsAt->format('H:i:s') <= $schedule->closes_at;
     }
 

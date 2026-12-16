@@ -11,6 +11,7 @@ use App\Services\BookingEngine;
 use App\Services\BookingProposalExpiry;
 use App\Services\PublicBookingNotifier;
 use App\Services\SubscriptionManager;
+use App\Support\BookingTime;
 use App\Support\TimeInput;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -61,7 +62,7 @@ class PublicBookingController extends Controller
         $attributes = $request->validate([
             'service_id' => ['required', Rule::exists('services', 'id')->where('business_id', $business->id)->where('is_active', true)],
             'professional_id' => ['required', Rule::exists('professionals', 'id')->where('business_id', $business->id)->where('is_active', true)],
-            'date' => ['required', 'date'],
+            'date' => ['required', 'date_format:Y-m-d'],
             'starts_at' => ['required', TimeInput::VALIDATION_RULE],
             'client_name' => ['required', 'string', 'max:140'],
             'client_email' => ['nullable', 'email', 'max:180'],
@@ -83,7 +84,7 @@ class PublicBookingController extends Controller
 
         $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
         $attributes['starts_at'] = TimeInput::normalize($attributes['starts_at']);
-        $startsAt = CarbonImmutable::parse($attributes['date'].' '.$attributes['starts_at'], $business->timezone);
+        $startsAt = BookingTime::local($attributes['date'], $attributes['starts_at'], $business->timezone);
         $client = $this->booking->findOrCreateClient($business, $attributes);
         $settings = $business->settings()->firstOrCreate([]);
         $requiresConfirmation = (bool) ($settings->public_booking_settings['require_manual_confirmation'] ?? true);
@@ -192,14 +193,14 @@ class PublicBookingController extends Controller
 
                 $metadata = $bookingRequest->source_metadata;
                 $proposal = $metadata['alternative_proposal'];
-                $startsAt = CarbonImmutable::parse($proposal['proposed_starts_at'])->setTimezone($business->timezone);
+                $startsAt = BookingTime::fromInstant($proposal['proposed_starts_at'], $business->timezone);
                 $metadata['alternative_proposal']['status'] = 'client_confirmed';
                 $metadata['alternative_proposal']['client_responded_at'] = now()->toISOString();
 
                 $bookingRequest->update([
                     'professional_id' => (int) $proposal['professional_id'],
                     'starts_at' => $startsAt,
-                    'ends_at' => $startsAt->addMinutes($bookingRequest->service->duration_minutes),
+                    'ends_at' => BookingTime::finish($startsAt, $bookingRequest->service->duration_minutes),
                     'source_metadata' => $metadata,
                     'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nCliente confirmo horario alternativo.")),
                 ]);

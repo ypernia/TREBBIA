@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\BlockedTime;
 use App\Services\BookingEngine;
 use App\Support\TimeInput;
+use App\Support\BookingTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -115,9 +116,9 @@ class BlockedTimeController extends Controller
             'professional_id' => ['nullable', Rule::exists('professionals', 'id')->where('business_id', $business->id)->where('is_active', true)],
             'resource_id' => ['nullable', Rule::exists('resources', 'id')->where('business_id', $business->id)->where('is_active', true)],
             'mode' => ['required', Rule::in(['single', 'multiple'])],
-            'date' => ['nullable', 'required_if:mode,single', 'date'],
-            'date_from' => ['nullable', 'required_if:mode,multiple', 'date'],
-            'date_to' => ['nullable', 'required_if:mode,multiple', 'date', 'after_or_equal:date_from'],
+            'date' => ['nullable', 'required_if:mode,single', 'date_format:Y-m-d'],
+            'date_from' => ['nullable', 'required_if:mode,multiple', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'required_if:mode,multiple', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'weekdays' => ['nullable', 'array'],
             'weekdays.*' => ['integer', 'between:1,7'],
             'starts_at' => ['required', TimeInput::VALIDATION_RULE],
@@ -202,12 +203,12 @@ class BlockedTimeController extends Controller
 
     private function startsAt(array $attributes): CarbonImmutable
     {
-        return CarbonImmutable::parse($attributes['date'].' '.TimeInput::normalize($attributes['starts_at']), app('activeBusiness')->timezone);
+        return BookingTime::local($attributes['date'], TimeInput::normalize($attributes['starts_at']), app('activeBusiness')->timezone);
     }
 
     private function endsAt(array $attributes): CarbonImmutable
     {
-        return CarbonImmutable::parse($attributes['date'].' '.TimeInput::normalize($attributes['ends_at']), app('activeBusiness')->timezone);
+        return BookingTime::local($attributes['date'], TimeInput::normalize($attributes['ends_at']), app('activeBusiness')->timezone, 'ends_at');
     }
 
     private function slots(array $attributes): Collection
@@ -218,8 +219,8 @@ class BlockedTimeController extends Controller
             : collect([$attributes['date']]);
 
         return $dates->map(fn (string $date): array => [
-            'starts_at' => CarbonImmutable::parse($date.' '.TimeInput::normalize($attributes['starts_at']), $business->timezone),
-            'ends_at' => CarbonImmutable::parse($date.' '.TimeInput::normalize($attributes['ends_at']), $business->timezone),
+            'starts_at' => BookingTime::local($date, TimeInput::normalize($attributes['starts_at']), $business->timezone),
+            'ends_at' => BookingTime::local($date, TimeInput::normalize($attributes['ends_at']), $business->timezone, 'ends_at'),
         ]);
     }
 
@@ -272,7 +273,7 @@ class BlockedTimeController extends Controller
         }
 
         $business = app('activeBusiness');
-        $baseDate = CarbonImmutable::parse($appointment->starts_at, $business->timezone);
+        $baseDate = $appointment->localStart($business->timezone);
 
         return collect(range(0, 6))
             ->flatMap(fn (int $days) => $booking->availableSlots(
@@ -282,7 +283,7 @@ class BlockedTimeController extends Controller
                 $baseDate->addDays($days),
                 $appointment->resource_id,
             ))
-            ->reject(fn (CarbonImmutable $slot): bool => $slot->equalTo(CarbonImmutable::parse($appointment->starts_at, $business->timezone)))
+            ->reject(fn (CarbonImmutable $slot): bool => $slot->equalTo($appointment->localStart($business->timezone)))
             ->take(3)
             ->values();
     }

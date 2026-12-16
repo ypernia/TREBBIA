@@ -58,7 +58,7 @@ class DashboardController extends Controller
                 'todayAppointments' => (clone $todayAppointmentsQuery)->count(),
                 'todayConfirmedAppointments' => (clone $todayAppointmentsQuery)->where('status', Appointment::STATUS_CONFIRMED)->count(),
                 'todayPendingAppointments' => $todayPendingAppointments,
-                'upcomingAppointments' => $business->appointments()->where('starts_at', '>=', now())->count(),
+                'upcomingAppointments' => $business->appointments()->where('starts_at', '>=', now($business->timezone))->count(),
                 'pendingRequests' => (clone $pendingRequestsQuery)->count(),
                 'contactFollowUps' => (clone $contactFollowUpQuery)->count(),
                 'todayBlockedTimes' => (clone $todayBlockedTimesQuery)->count(),
@@ -97,7 +97,7 @@ class DashboardController extends Controller
                 ->get(),
             'upcomingAppointments' => $business->appointments()
                 ->with(['client', 'professional', 'service'])
-                ->where('starts_at', '>=', now())
+                ->where('starts_at', '>=', now($business->timezone))
                 ->whereDate('starts_at', '!=', $today)
                 ->orderBy('starts_at')
                 ->take(5)

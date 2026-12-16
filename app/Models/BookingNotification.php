@@ -72,7 +72,7 @@ class BookingNotification extends Model
     public static function recordSchedule(Business $business, Appointment|BookingRequest $reservation, string $type): void
     {
         self::record($business, $reservation, $type,
-            CarbonImmutable::parse($reservation->getRawOriginal('starts_at'), $business->timezone)->utc(),
+            $reservation->localStart($business->timezone)->utc(),
             $reservation->professional_id,
             (string) \Illuminate\Support\Str::uuid());
     }

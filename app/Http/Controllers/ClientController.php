@@ -62,7 +62,7 @@ class ClientController extends Controller
             'nextAppointment' => $cliente->appointments()
                 ->with(['professional', 'service'])
                 ->where('business_id', $business->id)
-                ->where('starts_at', '>=', now())
+                ->where('starts_at', '>=', now($business->timezone))
                 ->orderBy('starts_at')
                 ->first(),
             'clinicalAppointments' => $showClinicalHistory ? $cliente->appointments()

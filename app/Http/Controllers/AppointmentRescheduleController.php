@@ -6,7 +6,7 @@ use App\Models\Appointment;
 use App\Services\AppointmentNotificationService;
 use App\Services\BookingEngine;
 use App\Support\TimeInput;
-use Carbon\CarbonImmutable;
+use App\Support\BookingTime;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -18,7 +18,7 @@ class AppointmentRescheduleController extends Controller
         $this->authorizeTenant($appointment);
 
         $attributes = $request->validate([
-            'date' => ['required', 'date'],
+            'date' => ['required', 'date_format:Y-m-d'],
             'starts_at' => ['required', TimeInput::VALIDATION_RULE],
             'return_to' => ['nullable', 'url'],
         ], [
@@ -30,15 +30,15 @@ class AppointmentRescheduleController extends Controller
         ]);
 
         $business = app('activeBusiness');
-        $startsAt = CarbonImmutable::parse($attributes['date'].' '.TimeInput::normalize($attributes['starts_at']), $business->timezone);
+        $startsAt = BookingTime::local($attributes['date'], TimeInput::normalize($attributes['starts_at']), $business->timezone);
         $metadata = $appointment->source_metadata ?? [];
         $metadata['last_rescheduled_at'] = now()->toISOString();
         $metadata['last_rescheduled_by'] = $request->user()->id;
         $metadata['reschedule_contact_pending'] = true;
         $metadata['reschedule_contact_status'] = Appointment::CONTACT_PENDING;
         $previousSchedule = [
-            'starts_at' => CarbonImmutable::parse($appointment->starts_at, $business->timezone),
-            'ends_at' => CarbonImmutable::parse($appointment->ends_at, $business->timezone),
+            'starts_at' => $appointment->localStart($business->timezone),
+            'ends_at' => $appointment->localEnd($business->timezone),
         ];
 
         $appointment = $booking->updateAppointment($appointment, [

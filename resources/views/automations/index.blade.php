@@ -70,7 +70,7 @@
                             </div>
                             <div>
                                 <label class="trebbia-label" for="scheduled_for_{{ $appointment->id }}">Programado para</label>
-                                <input class="trebbia-input" id="scheduled_for_{{ $appointment->id }}" type="datetime-local" name="scheduled_for" value="{{ $appointment->starts_at->subDay()->format('Y-m-d\TH:i') }}" required>
+                                <input class="trebbia-input" id="scheduled_for_{{ $appointment->id }}" type="datetime-local" name="scheduled_for" value="{{ $appointment->localStart($business->timezone)->subDay()->format('Y-m-d\TH:i') }}" required>
                             </div>
                             <button class="trebbia-button">Programar recordatorio</button>
                         </form>

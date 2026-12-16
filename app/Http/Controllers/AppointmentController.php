@@ -9,6 +9,7 @@ use App\Services\AppointmentAvailabilityService;
 use App\Services\AppointmentNotificationService;
 use App\Services\AlternativeSlotFinder;
 use App\Services\BookingEngine;
+use App\Support\BookingTime;
 use App\Support\TimeInput;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -30,7 +31,7 @@ class AppointmentController extends Controller
     public function index(Request $request): View
     {
         $business = app('activeBusiness');
-        $date = CarbonImmutable::parse($request->input('date', today()->toDateString()), $business->timezone);
+        $date = CarbonImmutable::parse($request->input('date', BookingTime::now($business->timezone)->toDateString()), $business->timezone);
         $view = $request->input('view') === 'week' ? 'week' : 'day';
         $filters = [
             'professional_id' => $request->integer('professional_id') ?: null,
@@ -51,7 +52,7 @@ class AppointmentController extends Controller
             ->with(['client', 'professional', 'service', 'resource'])
             ->where('status', BookingRequest::STATUS_PENDING)
             ->where(fn (Builder $query) => $query
-                ->where('starts_at', '>=', now())
+                ->where('starts_at', '>=', BookingTime::now($business->timezone))
                 ->orWhere('source_metadata->alternative_proposal->status', 'expired'))
             ->tap(fn (Builder $query) => $this->applyFilters($query, $filters))
             ->orderBy('starts_at')
@@ -111,7 +112,7 @@ class AppointmentController extends Controller
             ],
             'upcoming' => $business->appointments()
                 ->with(['client', 'professional', 'service'])
-                ->where('starts_at', '>=', now())
+                ->where('starts_at', '>=', BookingTime::now($business->timezone))
                 ->tap(fn (Builder $query) => $this->applyFilters($query, $filters))
                 ->orderBy('starts_at')
                 ->take(8)
@@ -154,12 +155,12 @@ class AppointmentController extends Controller
         $attributes = $this->validated($request, $appointment);
         $previousStatus = $appointment->status;
         $previousSchedule = [
-            'starts_at' => CarbonImmutable::parse($appointment->starts_at, app('activeBusiness')->timezone),
-            'ends_at' => CarbonImmutable::parse($appointment->ends_at, app('activeBusiness')->timezone),
+            'starts_at' => $appointment->localStart(app('activeBusiness')->timezone),
+            'ends_at' => $appointment->localEnd(app('activeBusiness')->timezone),
         ];
         $appointment = $this->booking->updateAppointment($appointment, $attributes);
-        $scheduleChanged = ! $previousSchedule['starts_at']->equalTo($appointment->starts_at)
-            || ! $previousSchedule['ends_at']->equalTo($appointment->ends_at);
+        $scheduleChanged = ! $previousSchedule['starts_at']->equalTo($appointment->localStart(app('activeBusiness')->timezone))
+            || ! $previousSchedule['ends_at']->equalTo($appointment->localEnd(app('activeBusiness')->timezone));
 
         if ($appointment->status === Appointment::STATUS_CONFIRMED && $previousStatus !== Appointment::STATUS_CONFIRMED) {
             $this->notifications->appointmentConfirmed($appointment);
@@ -217,7 +218,7 @@ class AppointmentController extends Controller
             'service_id' => ['required', Rule::exists('services', 'id')->where('business_id', $business->id)],
             'resource_id' => ['nullable', Rule::exists('resources', 'id')->where('business_id', $business->id)],
             'branch_id' => ['nullable', Rule::exists('branches', 'id')->where('business_id', $business->id)],
-            'date' => ['required', 'date'],
+            'date' => ['required', 'date_format:Y-m-d'],
             'starts_at' => ['required', TimeInput::VALIDATION_RULE],
             'status' => ['required', Rule::in(['scheduled', 'confirmed', 'cancelled', 'completed'])],
             'notes' => ['nullable', 'string', 'max:1200'],
@@ -234,8 +235,8 @@ class AppointmentController extends Controller
         ]);
 
         $service = Service::where('business_id', $business->id)->findOrFail($attributes['service_id']);
-        $startsAt = CarbonImmutable::parse($attributes['date'].' '.TimeInput::normalize($attributes['starts_at']), $business->timezone);
-        $endsAt = $startsAt->copy()->addMinutes($service->duration_minutes);
+        $startsAt = BookingTime::local($attributes['date'], TimeInput::normalize($attributes['starts_at']), $business->timezone);
+        $endsAt = BookingTime::finish($startsAt, $service->duration_minutes);
 
         $errors = $this->availability->validate(
             $business,
@@ -300,8 +301,12 @@ class AppointmentController extends Controller
             return [];
         }
 
-        $startsAt = CarbonImmutable::parse($date.' '.$time, $business->timezone);
-        $endsAt = $startsAt->addMinutes($service->duration_minutes);
+        try {
+            $startsAt = BookingTime::local($date, $time, $business->timezone);
+        } catch (ValidationException $exception) {
+            return $exception->errors()['starts_at'];
+        }
+        $endsAt = BookingTime::finish($startsAt, $service->duration_minutes);
 
         return $this->availability->validate(
             $business,
