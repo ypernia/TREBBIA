@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Appointment;
+use App\Models\BookingNotification;
 use App\Models\AppointmentSlotLock;
 use App\Models\BookingRequest;
 use App\Models\Business;
@@ -185,7 +186,7 @@ class BookingEngine
                 ]);
             }
 
-            return $business->appointments()->create([
+            $appointment = $business->appointments()->create([
                 'branch_id' => $branchId ?: $business->branches()->where('is_main', true)->value('id'),
                 'client_id' => $clientId,
                 'service_id' => $service->id,
@@ -200,6 +201,13 @@ class BookingEngine
                 'source_metadata' => $attributes['source_metadata'] ?? null,
                 'notes' => $attributes['notes'] ?? null,
             ]);
+
+            if (in_array($sourceChannel, [Appointment::SOURCE_PUBLIC_BOOKING, Appointment::SOURCE_WHATSAPP], true)
+                && ! isset($attributes['source_metadata']['booking_request_id'])) {
+                BookingNotification::recordSchedule($business, $appointment, BookingNotification::REQUESTED);
+            }
+
+            return $appointment;
         });
     }
 
@@ -252,7 +260,7 @@ class BookingEngine
                 throw ValidationException::withMessages(['starts_at' => $errors]);
             }
 
-            return $business->bookingRequests()->create([
+            $bookingRequest = $business->bookingRequests()->create([
                 'branch_id' => $branchId ?: $business->branches()->where('is_main', true)->value('id'),
                 'client_id' => $clientId,
                 'service_id' => $service->id,
@@ -268,6 +276,10 @@ class BookingEngine
                 'notes' => $attributes['notes'] ?? null,
                 'requested_at' => now(),
             ]);
+
+            BookingNotification::recordSchedule($business, $bookingRequest, BookingNotification::REQUESTED);
+
+            return $bookingRequest;
         });
     }
 
@@ -282,6 +294,11 @@ class BookingEngine
 
             if ($lockedRequest->status !== BookingRequest::STATUS_PENDING) {
                 throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
+            }
+
+            if (($lockedRequest->source_metadata['alternative_proposal']['status'] ?? null) === 'expired'
+                && CarbonImmutable::parse($lockedRequest->getRawOriginal('starts_at'), $lockedRequest->business->timezone)->isPast()) {
+                throw ValidationException::withMessages(['starts_at' => 'Elige un nuevo horario para esta solicitud.']);
             }
 
             $appointment = $this->createAppointment($lockedRequest->business, [
@@ -387,7 +404,8 @@ class BookingEngine
                 }
             }
 
-            $lockedAppointment->update([
+            $wasCancelled = $lockedAppointment->status === Appointment::STATUS_CANCELLED;
+            $lockedAppointment->fill([
                 'branch_id' => $attributes['branch_id'] ?? $lockedAppointment->branch_id,
                 'client_id' => $attributes['client_id'] ?? $lockedAppointment->client_id,
                 'service_id' => $service->id,
@@ -400,7 +418,34 @@ class BookingEngine
                 'notes' => $attributes['notes'] ?? $lockedAppointment->notes,
             ]);
 
+            $scheduleChanged = $lockedAppointment->isDirty(['starts_at', 'ends_at']);
+            $lockedAppointment->save();
+
+            if (! $wasCancelled && $status === Appointment::STATUS_CANCELLED) {
+                BookingNotification::recordSchedule($business, $lockedAppointment, BookingNotification::CANCELLED);
+            } elseif ($scheduleChanged && in_array($status, [Appointment::STATUS_SCHEDULED, Appointment::STATUS_CONFIRMED], true)) {
+                BookingNotification::recordSchedule($business, $lockedAppointment, BookingNotification::RESCHEDULED);
+            }
+
             return $lockedAppointment->refresh();
+        });
+    }
+
+    public function archiveAppointment(Appointment $appointment): bool
+    {
+        return DB::transaction(function () use ($appointment): bool {
+            $locked = Appointment::query()->whereKey($appointment->id)->lockForUpdate()->first();
+            if (! $locked) {
+                return false;
+            }
+
+            $cancelled = in_array($locked->status, [Appointment::STATUS_SCHEDULED, Appointment::STATUS_CONFIRMED], true);
+            if ($cancelled) {
+                BookingNotification::recordSchedule($locked->business, $locked, BookingNotification::CANCELLED);
+            }
+            $locked->delete();
+
+            return $cancelled;
         });
     }
 

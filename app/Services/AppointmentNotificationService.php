@@ -49,17 +49,24 @@ class AppointmentNotificationService
     public function bookingAlternativeProposed(BookingRequest $bookingRequest): void
     {
         $bookingRequest->loadMissing(['business', 'client', 'professional', 'service']);
+        $proposal = $bookingRequest->source_metadata['alternative_proposal'];
+        $parameters = [
+            'business' => $bookingRequest->business->slug,
+            'bookingRequest' => $bookingRequest->id,
+            'version' => $proposal['version'] ?? null,
+        ];
+        $deadline = BookingProposalExpiry::deadline($proposal);
 
         $this->sendToClient($bookingRequest, 'booking_alternative_proposed', null, [
             'confirm_url' => URL::temporarySignedRoute(
                 'public-booking.proposal.confirm',
-                now()->addDays(7),
-                [$bookingRequest->business->slug, 'bookingRequest' => $bookingRequest->id],
+                $deadline,
+                $parameters,
             ),
             'reject_url' => URL::temporarySignedRoute(
                 'public-booking.proposal.reject',
-                now()->addDays(7),
-                [$bookingRequest->business->slug, 'bookingRequest' => $bookingRequest->id],
+                $deadline,
+                $parameters,
             ),
         ]);
     }

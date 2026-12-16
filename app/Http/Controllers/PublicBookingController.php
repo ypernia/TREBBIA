@@ -8,6 +8,7 @@ use App\Models\BookingRequest;
 use App\Models\Business;
 use App\Services\AppointmentNotificationService;
 use App\Services\BookingEngine;
+use App\Services\BookingProposalExpiry;
 use App\Services\PublicBookingNotifier;
 use App\Services\SubscriptionManager;
 use App\Support\TimeInput;
@@ -269,9 +270,12 @@ class PublicBookingController extends Controller
     private function lockPendingProposal(Business $business, BookingRequest $bookingRequest): ?BookingRequest
     {
         $lockedRequest = $business->bookingRequests()->whereKey($bookingRequest->id)->lockForUpdate()->firstOrFail();
+        $proposal = $lockedRequest->source_metadata['alternative_proposal'] ?? [];
 
         return $lockedRequest->status === BookingRequest::STATUS_PENDING
-            && ($lockedRequest->source_metadata['alternative_proposal']['status'] ?? null) === 'proposed'
+            && ($proposal['status'] ?? null) === 'proposed'
+            && ($proposal['version'] ?? null) === request()->query('version')
+            && now()->lt(BookingProposalExpiry::deadline($proposal))
             ? $lockedRequest
             : null;
     }

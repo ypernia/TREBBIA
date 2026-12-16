@@ -12,6 +12,23 @@ class BookingNotification extends Model
 
     public const REJECTED = 'proposal_rejected';
 
+    public const REQUESTED = 'booking_requested';
+
+    public const CANCELLED = 'booking_cancelled';
+
+    public const RESCHEDULED = 'booking_rescheduled';
+
+    public const EXPIRED = 'proposal_expired';
+
+    public const LABELS = [
+        self::ACCEPTED => 'Cliente aceptó el horario',
+        self::REJECTED => 'Cliente rechazó el horario',
+        self::REQUESTED => 'Nueva solicitud de reserva',
+        self::CANCELLED => 'Cita cancelada',
+        self::RESCHEDULED => 'Cita reprogramada',
+        self::EXPIRED => 'Horario propuesto vencido',
+    ];
+
     private const TEAM_ROLES = [BusinessUser::ROLE_OWNER, BusinessUser::ROLE_ADMIN, BusinessUser::ROLE_RECEPTIONIST];
 
     protected function casts(): array
@@ -22,6 +39,11 @@ class BookingNotification extends Model
     public function bookingRequest()
     {
         return $this->belongsTo(BookingRequest::class);
+    }
+
+    public function appointment()
+    {
+        return $this->belongsTo(Appointment::class)->withTrashed();
     }
 
     public static function inbox(Business $business, User $user): Builder
@@ -41,7 +63,23 @@ class BookingNotification extends Model
     public static function recordProposalResponse(Business $business, BookingRequest $bookingRequest, string $type): void
     {
         $proposal = $bookingRequest->source_metadata['alternative_proposal'];
-        $professional = $business->professionals()->find($proposal['professional_id']);
+        self::record($business, $bookingRequest, $type,
+            CarbonImmutable::parse($proposal['proposed_starts_at'])->utc(),
+            (int) $proposal['professional_id'],
+            $proposal['version'] ?? $proposal['proposed_at'] ?? 'legacy');
+    }
+
+    public static function recordSchedule(Business $business, Appointment|BookingRequest $reservation, string $type): void
+    {
+        self::record($business, $reservation, $type,
+            CarbonImmutable::parse($reservation->getRawOriginal('starts_at'), $business->timezone)->utc(),
+            $reservation->professional_id,
+            (string) \Illuminate\Support\Str::uuid());
+    }
+
+    private static function record(Business $business, Appointment|BookingRequest $reservation, string $type, CarbonImmutable $startsAt, ?int $professionalId, string $version): void
+    {
+        $professional = $business->professionals()->find($professionalId);
         $members = $business->businessUsers()->where('is_active', true)->where(function (Builder $query) use ($professional): void {
             $query->whereIn('role', self::TEAM_ROLES);
             if ($professional?->is_active && $professional->user_id) {
@@ -50,22 +88,29 @@ class BookingNotification extends Model
             }
         })->pluck('user_id')->unique();
         $now = now();
-        $proposedAt = CarbonImmutable::parse($proposal['proposed_starts_at'])->utc();
+        $eventKey = $type.':'.hash('sha256', implode(':', [$reservation->getTable(), $reservation->id, $version]));
 
         self::query()->upsert($members->map(fn ($userId) => [
             'business_id' => $business->id,
             'user_id' => $userId,
-            'booking_request_id' => $bookingRequest->id,
+            'booking_request_id' => $reservation instanceof BookingRequest ? $reservation->id : null,
+            'appointment_id' => $reservation instanceof Appointment ? $reservation->id : null,
+            'event_key' => $eventKey,
             'professional_id' => $professional?->id,
             'type' => $type,
-            'proposed_at' => $proposedAt,
+            'proposed_at' => $startsAt,
             'created_at' => $now,
             'updated_at' => $now,
-        ])->all(), ['booking_request_id', 'user_id'], ['updated_at']);
+        ])->all(), ['user_id', 'event_key'], ['updated_at']);
     }
 
     public function title(): string
     {
-        return $this->type === self::ACCEPTED ? 'Cliente aceptó el horario' : 'Cliente rechazó el horario';
+        return self::LABELS[$this->type];
+    }
+
+    public function reservation(): Appointment|BookingRequest|null
+    {
+        return $this->appointment ?? $this->bookingRequest;
     }
 }

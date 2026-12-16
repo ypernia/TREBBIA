@@ -50,7 +50,9 @@ class AppointmentController extends Controller
         $pendingBookingRequests = $business->bookingRequests()
             ->with(['client', 'professional', 'service', 'resource'])
             ->where('status', BookingRequest::STATUS_PENDING)
-            ->where('starts_at', '>=', now())
+            ->where(fn (Builder $query) => $query
+                ->where('starts_at', '>=', now())
+                ->orWhere('source_metadata->alternative_proposal->status', 'expired'))
             ->tap(fn (Builder $query) => $this->applyFilters($query, $filters))
             ->orderBy('starts_at')
             ->take(8)
@@ -178,8 +180,9 @@ class AppointmentController extends Controller
     public function destroy(Appointment $appointment): RedirectResponse
     {
         $this->authorizeTenant($appointment);
-        $this->notifications->appointmentCancelled($appointment);
-        $appointment->delete();
+        if ($this->booking->archiveAppointment($appointment)) {
+            $this->notifications->appointmentCancelled($appointment);
+        }
 
         return redirect()->route('agenda.index')->with('status', 'Cita archivada.');
     }

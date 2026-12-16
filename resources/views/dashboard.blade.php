@@ -125,8 +125,8 @@
 
                                     @if ($proposal)
                                         <div class="mt-3 rounded-md border border-[#b9dfd5] bg-[#edf8f5] p-3 text-sm text-[#245f57]">
-                                            <p class="font-bold">Horario alternativo propuesto</p>
-                                            <p class="mt-1">{{ \Carbon\CarbonImmutable::parse($proposal['proposed_starts_at'], $business->timezone)->format('d/m H:i') }}</p>
+                                            <p class="font-bold">{{ $proposal['status'] === 'expired' ? 'Horario propuesto vencido' : 'Horario alternativo propuesto' }}</p>
+                                            <p class="mt-1">{{ \Carbon\CarbonImmutable::parse($proposal['proposed_starts_at'])->setTimezone($business->timezone)->format('d/m H:i') }}</p>
                                         </div>
                                     @endif
 

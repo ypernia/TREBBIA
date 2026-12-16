@@ -15,11 +15,11 @@ class BookingNotificationController extends Controller
     {
         $business = app('activeBusiness');
         $filters = $request->validate([
-            'type' => ['nullable', Rule::in([BookingNotification::ACCEPTED, BookingNotification::REJECTED])],
+            'type' => ['nullable', Rule::in(array_keys(BookingNotification::LABELS))],
             'date' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $inbox = BookingNotification::inbox($business, $request->user())
-            ->with(['bookingRequest.client', 'bookingRequest.service']);
+            ->with(['bookingRequest.client', 'bookingRequest.service', 'appointment.client', 'appointment.service']);
         $hasUnread = (clone $inbox)->whereNull('read_at')->exists();
 
         if ($filters['type'] ?? null) {
@@ -43,7 +43,7 @@ class BookingNotificationController extends Controller
     {
         $business = app('activeBusiness');
         $notice = BookingNotification::inbox($business, $request->user())
-            ->with(['bookingRequest.client', 'bookingRequest.service', 'bookingRequest.appointment'])
+            ->with(['bookingRequest.client', 'bookingRequest.service', 'bookingRequest.appointment', 'appointment.client', 'appointment.service'])
             ->findOrFail($notification);
 
         return view('booking-notifications.show', compact('business', 'notice'));

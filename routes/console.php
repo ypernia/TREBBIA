@@ -3,6 +3,15 @@
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use App\Models\User;
+use App\Services\BookingProposalExpiry;
+use Illuminate\Support\Facades\Schedule;
+
+Artisan::command('booking-proposals:expire', function () {
+    $count = app(BookingProposalExpiry::class)->run();
+    $this->info("Propuestas vencidas: {$count}");
+})->purpose('Expire unanswered booking proposals');
+
+Schedule::command('booking-proposals:expire')->everyFiveMinutes()->withoutOverlapping();
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

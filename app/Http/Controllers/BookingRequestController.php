@@ -9,6 +9,7 @@ use App\Services\BookingEngine;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -99,22 +100,32 @@ class BookingRequestController extends Controller
             ]);
         }
 
-        $metadata = $bookingRequest->source_metadata ?? [];
-        $metadata['alternative_proposal'] = [
-            'original_starts_at' => $bookingRequest->starts_at->toISOString(),
-            'proposed_starts_at' => $startsAt->toISOString(),
-            'professional_id' => (int) $attributes['professional_id'],
-            'proposed_by' => $request->user()->id,
-            'proposed_at' => now()->toISOString(),
-            'status' => 'proposed',
-        ];
+        $bookingRequest = DB::transaction(function () use ($business, $bookingRequest, $startsAt, $attributes, $request): BookingRequest {
+            $bookingRequest = $business->bookingRequests()->lockForUpdate()->findOrFail($bookingRequest->id);
+            if ($bookingRequest->status !== BookingRequest::STATUS_PENDING) {
+                throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
+            }
 
-        $bookingRequest->update([
-            'source_metadata' => $metadata,
-            'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nPropuesta enviada: ".$startsAt->format('d/m/Y H:i'))),
-        ]);
+            $metadata = $bookingRequest->source_metadata ?? [];
+            $metadata['alternative_proposal'] = [
+                'original_starts_at' => $bookingRequest->starts_at->toISOString(),
+                'proposed_starts_at' => $startsAt->toISOString(),
+                'professional_id' => (int) $attributes['professional_id'],
+                'proposed_by' => $request->user()->id,
+                'proposed_at' => now()->toISOString(),
+                'version' => (string) \Illuminate\Support\Str::uuid(),
+                'status' => 'proposed',
+            ];
 
-        $notifications->bookingAlternativeProposed($bookingRequest->refresh());
+            $bookingRequest->update([
+                'source_metadata' => $metadata,
+                'decision_notes' => trim((string) ($bookingRequest->decision_notes."\nPropuesta enviada: ".$startsAt->format('d/m/Y H:i'))),
+            ]);
+
+            return $bookingRequest;
+        });
+
+        $notifications->bookingAlternativeProposed($bookingRequest);
 
         return back()->with('status', 'Horario alternativo propuesto. La solicitud original sigue pendiente hasta que el cliente confirme.');
     }

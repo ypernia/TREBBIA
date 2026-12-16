@@ -21,18 +21,21 @@ class AlternativeSlotFinder
         $service = $bookingRequest->service;
         $requestedAt = CarbonImmutable::parse($bookingRequest->getRawOriginal('starts_at'), $business->timezone);
         $resourceId = $bookingRequest->resource_id ? (int) $bookingRequest->resource_id : null;
+        $searchFrom = ($bookingRequest->source_metadata['alternative_proposal']['status'] ?? null) === 'expired'
+            ? $requestedAt->max(CarbonImmutable::now($business->timezone))
+            : $requestedAt;
 
         return [
             'requested_at' => $requestedAt,
-            'is_available' => $this->booking->validateSlot(
+            'is_available' => $searchFrom->equalTo($requestedAt) && $this->booking->validateSlot(
                 $business,
                 $service,
                 $requestedAt,
                 $bookingRequest->professional_id,
                 $resourceId,
             ) === [],
-            'same_professional' => $this->sameProfessional($business, $service, (int) $bookingRequest->professional_id, $requestedAt, $resourceId, $sameProfessionalLimit),
-            'other_professionals' => $this->otherProfessionals($business, $service, (int) $bookingRequest->professional_id, $requestedAt, $resourceId, $otherProfessionalLimit),
+            'same_professional' => $this->sameProfessional($business, $service, (int) $bookingRequest->professional_id, $searchFrom, $resourceId, $sameProfessionalLimit),
+            'other_professionals' => $this->otherProfessionals($business, $service, (int) $bookingRequest->professional_id, $searchFrom, $resourceId, $otherProfessionalLimit),
         ];
     }
 

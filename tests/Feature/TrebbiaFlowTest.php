@@ -2972,6 +2972,7 @@ class TrebbiaFlowTest extends TestCase
 
     public function test_booking_request_can_store_alternative_proposal_without_confirming(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-09-20 09:00', 'America/Bogota'));
         [$user, $business] = $this->tenantUser();
         $business->update(['status' => 'active']);
         $business->settings()->firstOrCreate([])->update([
@@ -3038,6 +3039,7 @@ class TrebbiaFlowTest extends TestCase
 
     public function test_client_can_confirm_alternative_proposal_from_signed_email_link(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-09-20 09:00', 'America/Bogota'));
         [, $business] = $this->tenantUser();
         $staff = User::factory()->create();
         $business->businessUsers()->create(['user_id' => $staff->id, 'role' => BusinessUser::ROLE_RECEPTIONIST, 'is_active' => true]);
@@ -3116,11 +3118,11 @@ class TrebbiaFlowTest extends TestCase
             && str_contains($mail->render(), '10:00 - 11:00'));
         $this->get($link)->assertSee('Esta propuesta ya fue gestionada');
         Mail::assertSentCount(2);
-        $this->assertDatabaseCount('booking_notifications', 3);
+        $this->assertSame(3, BookingNotification::where('type', BookingNotification::ACCEPTED)->count());
         $this->assertDatabaseMissing('booking_notifications', ['user_id' => $unassigned->id]);
-        $ownerNotice = BookingNotification::where('user_id', $business->owner->id)->firstOrFail();
+        $ownerNotice = BookingNotification::where('user_id', $business->owner->id)->where('type', BookingNotification::ACCEPTED)->firstOrFail();
         $this->actingAs($staff)->get(route('booking-notifications.index'))
-            ->assertOk()->assertSee('Notificaciones (1 sin leer)')->assertSee('21/09/2026 10:00');
+            ->assertOk()->assertSee('Notificaciones (2 sin leer)')->assertSee('21/09/2026 10:00');
         $this->patch(route('booking-notifications.read', $ownerNotice))->assertNotFound();
         $this->patch(route('booking-notifications.read-all'))->assertRedirect();
         $this->assertNull($ownerNotice->fresh()->read_at);
@@ -3133,6 +3135,7 @@ class TrebbiaFlowTest extends TestCase
 
     public function test_client_can_reject_alternative_proposal_from_signed_email_link(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-09-20 09:00', 'America/Bogota'));
         [, $business] = $this->tenantUser();
         $business->update(['status' => 'active']);
         $business->settings()->firstOrCreate([])->update([
@@ -3177,7 +3180,7 @@ class TrebbiaFlowTest extends TestCase
         $this->assertSame(BookingRequest::STATUS_REJECTED, $bookingRequest->status);
         $this->assertSame('client_rejected', $bookingRequest->source_metadata['alternative_proposal']['status']);
         $this->assertNull($bookingRequest->appointment_id);
-        $notice = BookingNotification::where('booking_request_id', $bookingRequest->id)->firstOrFail();
+        $notice = BookingNotification::where('booking_request_id', $bookingRequest->id)->where('type', BookingNotification::REJECTED)->firstOrFail();
         $this->assertSame(BookingNotification::REJECTED, $notice->type);
         Mail::assertSent(AppointmentTransactionalNotification::class, fn ($mail) => $mail->event === 'booking_alternative_rejected'
             && $mail->recipientType === 'business' && $mail->hasTo($business->owner->email));
@@ -3236,6 +3239,54 @@ class TrebbiaFlowTest extends TestCase
 
         $this->assertNotContains('09:00', $slots->map->format('H:i')->all());
         $this->assertContains('10:00', $slots->map->format('H:i')->all());
+    }
+
+    public function test_booking_history_records_requests_rescheduling_cancellations_and_expiry_once(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-09-21 09:00', 'America/Bogota'));
+        [, $business] = $this->tenantUser();
+        $service = $business->services()->create(['name' => 'Consulta', 'duration_minutes' => 60, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Profesional', 'is_active' => true]);
+        $this->openWeekday($business, 1);
+        $engine = app(BookingEngine::class);
+        $attributes = [
+            'service_id' => $service->id,
+            'professional_id' => $professional->id,
+            'starts_at' => CarbonImmutable::parse('2026-09-21 14:00', $business->timezone),
+            'source_channel' => Appointment::SOURCE_WHATSAPP,
+            'source_reference' => 'history-test',
+        ];
+        $bookingRequest = $engine->createBookingRequest($business, $attributes);
+        $this->assertSame($bookingRequest->id, $engine->createBookingRequest($business, $attributes)->id);
+        $bookingRequest->update(['source_metadata' => ['alternative_proposal' => [
+            'status' => 'proposed',
+            'proposed_at' => now()->toISOString(),
+            'proposed_starts_at' => $attributes['starts_at']->toISOString(),
+            'professional_id' => $professional->id,
+        ]]]);
+        $this->artisan('booking-proposals:expire')->assertSuccessful();
+        $this->assertDatabaseMissing('booking_notifications', ['type' => BookingNotification::EXPIRED]);
+        $this->travel(6)->hours();
+        $this->artisan('booking-proposals:expire')->assertSuccessful();
+        $this->artisan('booking-proposals:expire')->assertSuccessful();
+        $this->assertSame('expired', $bookingRequest->fresh()->source_metadata['alternative_proposal']['status']);
+        $this->assertTrue($business->bookingRequests()->needingBusinessDecision()->whereKey($bookingRequest->id)->exists());
+        $this->assertSame(1, BookingNotification::where('type', BookingNotification::EXPIRED)->count());
+        $this->assertSame(1, BookingNotification::where('type', BookingNotification::REQUESTED)->count());
+
+        $appointment = $engine->createAppointment($business, array_replace($attributes, [
+            'source_channel' => Appointment::SOURCE_INTERNAL,
+            'starts_at' => CarbonImmutable::parse('2026-09-28 10:00', $business->timezone),
+            'status' => Appointment::STATUS_CONFIRMED,
+        ]));
+        $newTime = CarbonImmutable::parse('2026-09-28 11:00', $business->timezone);
+        $engine->updateAppointment($appointment, ['starts_at' => $newTime]);
+        $engine->updateAppointment($appointment, ['starts_at' => $newTime]);
+        $engine->updateAppointment($appointment, ['starts_at' => $newTime, 'status' => Appointment::STATUS_CANCELLED]);
+        $engine->archiveAppointment($appointment);
+
+        $this->assertSame(1, BookingNotification::where('type', BookingNotification::RESCHEDULED)->where('appointment_id', $appointment->id)->count());
+        $this->assertSame(1, BookingNotification::where('type', BookingNotification::CANCELLED)->where('appointment_id', $appointment->id)->count());
     }
 
     public function test_booking_engine_creates_day_lock_before_confirming_appointment(): void
