@@ -15,6 +15,15 @@ class ClinicalRecord extends Model
         'client_id',
         'appointment_id',
         'professional_id',
+        'clinical_chart_id',
+        'clinical_treatment_id',
+        'author_id',
+        'original_record_id',
+        'kind',
+        'finalized_at',
+        'clinical_template_version_id',
+        'template_schema',
+        'template_answers',
         'record_date',
         'reason_for_visit',
         'diagnosis',
@@ -34,6 +43,9 @@ class ClinicalRecord extends Model
         return [
             'record_date' => 'date',
             'pain_scale' => 'integer',
+            'finalized_at' => 'immutable_datetime',
+            'template_schema' => 'array',
+            'template_answers' => 'array',
         ];
     }
 
@@ -62,6 +74,12 @@ class ClinicalRecord extends Model
 
     public function professional()
     {
-        return $this->belongsTo(Professional::class);
+        return $this->belongsTo(Professional::class)->withTrashed();
+    }
+
+    protected static function booted(): void
+    {
+        static::updating(fn (self $record) => $record->getRawOriginal('status') !== self::STATUS_FINAL);
+        static::deleting(fn (self $record) => $record->getRawOriginal('status') !== self::STATUS_FINAL);
     }
 }

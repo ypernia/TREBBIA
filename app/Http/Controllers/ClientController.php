@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Client;
+use App\Support\ClinicalAccess;
 use App\Support\ModuleAvailability;
 use Illuminate\Http\Request;
 
@@ -43,7 +44,9 @@ class ClientController extends Controller
     {
         $this->authorizeTenant($cliente);
         $business = app('activeBusiness');
-        $showClinicalHistory = ModuleAvailability::clinicalHistory($business);
+        $access = app(ClinicalAccess::class);
+        $professional = $access->professional($business, request()->user());
+        $clinicalChart = $professional ? $access->charts($professional)->where('client_id', $cliente->id)->first() : null;
 
         $cliente->loadCount([
             'appointments',
@@ -54,30 +57,14 @@ class ClientController extends Controller
         return view('clients.show', [
             'business' => $business,
             'client' => $cliente,
-            'showClinicalHistory' => $showClinicalHistory,
-            'professionals' => $showClinicalHistory ? $business->professionals()
-                ->where('is_active', true)
-                ->orderBy('name')
-                ->get() : collect(),
+            'clinicalChart' => $clinicalChart,
+            'canStartClinicalRecord' => $professional && $cliente->is_active && ModuleAvailability::clinicalHistory($business),
             'nextAppointment' => $cliente->appointments()
                 ->with(['professional', 'service'])
                 ->where('business_id', $business->id)
                 ->where('starts_at', '>=', now($business->timezone))
                 ->orderBy('starts_at')
                 ->first(),
-            'clinicalAppointments' => $showClinicalHistory ? $cliente->appointments()
-                ->with(['professional', 'service'])
-                ->where('business_id', $business->id)
-                ->latest('starts_at')
-                ->take(20)
-                ->get() : collect(),
-            'clinicalRecords' => $showClinicalHistory ? $cliente->clinicalRecords()
-                ->with(['professional', 'appointment.service'])
-                ->where('business_id', $business->id)
-                ->latest('record_date')
-                ->latest()
-                ->take(10)
-                ->get() : collect(),
             'appointments' => $cliente->appointments()
                 ->with(['professional', 'service', 'resource'])
                 ->where('business_id', $business->id)

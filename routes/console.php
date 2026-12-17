@@ -5,6 +5,10 @@ use Illuminate\Support\Facades\Artisan;
 use App\Models\User;
 use App\Services\BookingProposalExpiry;
 use Illuminate\Support\Facades\Schedule;
+use App\Models\Business;
+use App\Models\ClinicalChart;
+use App\Support\ClinicalAccess;
+use Illuminate\Support\Facades\DB;
 
 Artisan::command('booking-proposals:expire', function () {
     $count = app(BookingProposalExpiry::class)->run();
@@ -12,6 +16,40 @@ Artisan::command('booking-proposals:expire', function () {
 })->purpose('Expire unanswered booking proposals');
 
 Schedule::command('booking-proposals:expire')->everyFiveMinutes()->withoutOverlapping();
+
+Artisan::command('clinical:access {businessId} {chartNumber} {email} {--revoke} {--actor=} {--reason=}', function (string $businessId, string $chartNumber, string $email): int {
+    $business = Business::findOrFail($businessId);
+    $chart = ClinicalChart::where('business_id', $business->id)->where('number', $chartNumber)->firstOrFail();
+    $actor = User::where('email', $this->option('actor'))->first();
+    $recipient = User::where('email', $email)->first();
+    $professional = app(ClinicalAccess::class)->professional($business, $recipient);
+    $reason = trim((string) $this->option('reason'));
+    if (! $actor || ! $professional || $reason === '' || mb_strlen($reason) > 500) {
+        $this->error('Indica un operador identificable, un profesional habilitado y un motivo de hasta 500 caracteres.');
+
+        return self::FAILURE;
+    }
+
+    DB::transaction(function () use ($business, $chart, $actor, $professional, $reason): void {
+        $grant = ['clinical_chart_id' => $chart->id, 'professional_id' => $professional->id, 'user_id' => $professional->user_id];
+        $revoke = $this->option('revoke');
+        $assignments = DB::table('clinical_chart_professional');
+        if ($revoke) {
+            $assignments->where($grant)->delete();
+        } else {
+            $assignments->insertOrIgnore($grant);
+        }
+        DB::table('clinical_audit_events')->insert([
+            'business_id' => $business->id, 'actor_id' => $actor->id, 'clinical_chart_id' => $chart->id,
+            'action' => $revoke ? 'access_revoked' : 'access_granted',
+            'context' => json_encode(['professional_id' => $professional->id, 'user_id' => $professional->user_id, 'reason' => $reason], JSON_THROW_ON_ERROR),
+            'created_at' => now('UTC'),
+        ]);
+    });
+    $this->info('Autorización actualizada.');
+
+    return self::SUCCESS;
+})->purpose('Manage an authorized clinical chart grant from the restricted server console');
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

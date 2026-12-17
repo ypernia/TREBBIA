@@ -16,6 +16,12 @@
         $selectedStatus = old('status', request('status', $appointment->status ?: 'scheduled'));
     @endphp
 
+    @if ($appointment->exists && $appointment->client_id && $appointment->status !== \App\Models\Appointment::STATUS_CANCELLED
+        && \App\Support\ModuleAvailability::clinicalHistory($business)
+        && app(\App\Support\ClinicalAccess::class)->professional($business, auth()->user())?->id === $appointment->professional_id)
+        <a class="trebbia-button mb-4" href="{{ route('clinical-records.create', ['appointment_id' => $appointment->id]) }}">Iniciar atención</a>
+    @endif
+
     <div class="trebbia-card max-w-4xl p-6">
         @include('partials.errors')
 

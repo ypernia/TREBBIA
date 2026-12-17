@@ -729,14 +729,13 @@ class TrebbiaFlowTest extends TestCase
             'email' => 'ana@example.com',
             'is_active' => true,
         ]);
-        $professional = $business->professionals()->create(['name' => 'Dra. Mora', 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Dra. Mora', 'is_active' => true, 'user_id' => $user->id]);
 
         $this->actingAs($user)
             ->withSession(['business_id' => $business->id])
             ->get(route('clientes.show', $client))
             ->assertOk()
-            ->assertSee('Historia clinica')
-            ->assertSee('Dolor 0-10');
+            ->assertSee('Nueva historia clínica');
 
         $this->actingAs($user)
             ->withSession(['business_id' => $business->id])
@@ -753,7 +752,7 @@ class TrebbiaFlowTest extends TestCase
                 'recommendations' => 'Pausas activas cada dos horas.',
                 'next_steps' => 'Control en una semana.',
                 'status' => ClinicalRecord::STATUS_FINAL,
-            ])->assertRedirect(route('clientes.show', $client));
+            ])->assertRedirect();
 
         $this->assertDatabaseHas('clinical_records', [
             'business_id' => $business->id,
@@ -768,10 +767,92 @@ class TrebbiaFlowTest extends TestCase
             ->withSession(['business_id' => $business->id])
             ->get(route('clinical-records.index'))
             ->assertOk()
-            ->assertSee('Selecciona un paciente')
-            ->assertSee('Buscar paciente')
-            ->assertSee('Dolor lumbar')
+            ->assertSee('Buscar expediente')
+            ->assertDontSee('Dolor lumbar')
             ->assertSee('Ana Ruiz');
+
+        $record = ClinicalRecord::where('client_id', $client->id)->firstOrFail();
+        $chart = \App\Models\ClinicalChart::findOrFail($record->clinical_chart_id);
+        $this->get(route('clinical-records.show', $chart))->assertOk()->assertSee('Dolor lumbar');
+        $this->put(route('clinical-records.update', [$client, $record]), [
+            'record_date' => '2026-09-04', 'status' => 'draft', 'reason_for_visit' => 'Cambio indebido',
+        ])->assertStatus(409);
+        $this->post(route('clinical-records.addendum', [$chart, $record]), ['evolution' => 'Aclaración del profesional'])
+            ->assertRedirect(route('clinical-records.show', $chart));
+        $this->assertSame('Dolor lumbar', $record->fresh()->reason_for_visit);
+        $this->assertDatabaseHas('clinical_records', ['original_record_id' => $record->id, 'status' => 'final']);
+        $this->assertDatabaseHas('clinical_audit_events', ['actor_id' => $user->id, 'action' => 'addendum_created']);
+    }
+
+    public function test_clinical_chart_requires_an_explicit_patient_grant(): void
+    {
+        [$owner, $business] = $this->tenantUser();
+        $business->update(['industry' => 'Fisioterapia']);
+        $clinician = User::factory()->create();
+        $business->users()->attach($clinician, ['role' => 'professional', 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Profesional', 'is_active' => true, 'user_id' => $clinician->id]);
+        $patient = $business->clients()->create(['name' => 'Ana Ruiz', 'is_active' => true]);
+        $chart = \App\Models\ClinicalChart::create(['client_id' => $patient->id, 'business_id' => $business->id, 'number' => 1]);
+        $chart->professionals()->attach($professional->id, ['user_id' => $clinician->id]);
+
+        $this->actingAs($owner)->withSession(['business_id' => $business->id])
+            ->get(route('clinical-records.show', $chart))->assertForbidden();
+        $this->actingAs($clinician)->get(route('clinical-records.show', $chart))->assertOk();
+        $professional->update(['user_id' => $owner->id]);
+        $this->actingAs($owner)->get(route('clinical-records.show', $chart))->assertNotFound();
+    }
+
+    public function test_clinical_workflow_preserves_template_versions_and_local_appointment_time(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->update(['industry' => 'Fisioterapia']);
+        $professional = $business->professionals()->create(['name' => 'Fisioterapeuta', 'is_active' => true, 'user_id' => $user->id]);
+        $this->withSession(['business_id' => $business->id]);
+        $this->get(route('clinical-records.create'))->assertOk()->assertSee('Goniometría');
+        $this->get(route('clinical-records.templates'))->assertOk();
+        $client = $this->postJson(route('clinical-records.patients.store'), [
+            'name' => 'Paciente Ficticio', 'document_number' => 'DEMO-01',
+        ])->assertCreated()->json('id');
+        $this->postJson(route('clinical-records.patients.store'), [
+            'name' => 'Paciente duplicado', 'document_number' => 'DEMO-01',
+        ])->assertUnprocessable();
+        $this->getJson(route('clinical-records.patients', ['q' => 'DEMO-01']))->assertOk()->assertJsonCount(1);
+        $service = $business->services()->create(['name' => 'Rehabilitación', 'duration_minutes' => 60, 'is_active' => true]);
+        $appointment = $business->appointments()->create([
+            'client_id' => $client, 'professional_id' => $professional->id, 'service_id' => $service->id,
+            'starts_at' => '2026-12-16 21:30:00', 'ends_at' => '2026-12-16 22:30:00', 'status' => 'confirmed',
+        ]);
+        $this->get(route('agenda.edit', $appointment))->assertOk()->assertSee('Iniciar atención');
+        $this->get(route('clinical-records.create', ['appointment_id' => $appointment->id]))
+            ->assertOk()->assertSee('16/12/2026 21:30');
+
+        $publish = fn (string $label) => $this->post(route('clinical-records.templates.publish'), [
+            'kind' => 'initial', 'fields' => [['label' => $label, 'type' => 'number', 'required' => true]],
+        ])->assertRedirect();
+        $publish('Movilidad inicial');
+        $base = ['client_id' => $client, 'appointment_id' => $appointment->id, 'record_date' => '2026-12-16', 'kind' => 'initial'];
+        $this->postJson(route('clinical-records.save'), $base + ['status' => 'final'])
+            ->assertUnprocessable()->assertJsonValidationErrors('answers.field_1');
+        $this->post(route('clinical-records.save'), $base + [
+            'status' => 'draft', 'treatment_name' => 'Rodilla', 'specialty' => 'Fisioterapia', 'planned_sessions' => 8,
+        ])->assertRedirect();
+        $draft = ClinicalRecord::where('client_id', $client)->firstOrFail();
+        $chart = \App\Models\ClinicalChart::findOrFail($draft->clinical_chart_id);
+        $publish('Medición revisada');
+        $this->get(route('clinical-records.edit', [$chart, $draft]))->assertOk()
+            ->assertSee('Movilidad inicial')->assertDontSee('Medición revisada');
+        $this->put(route('clinical-records.draft.update', [$chart, $draft]), $base + [
+            'status' => 'final', 'answers' => ['field_1' => '45'], 'schedule_next' => 1,
+        ])->assertRedirect(route('agenda.create', ['client_id' => $client]));
+        $this->post(route('clinical-records.save'), [
+            'client_id' => $client, 'record_date' => '2026-12-17', 'status' => 'final',
+            'treatment_name' => 'Hombro', 'specialty' => 'Fisioterapia', 'answers' => ['field_1' => '30'],
+        ])->assertRedirect(route('clinical-records.show', $chart));
+        $this->assertDatabaseCount('clinical_charts', 1);
+        $this->assertDatabaseCount('clinical_treatments', 2);
+        $this->assertDatabaseCount('clinical_template_versions', 2);
+        $this->assertSame('Movilidad inicial', $draft->fresh()->template_schema[0]['label']);
+        $this->get(route('clinical-records.show', $chart))->assertOk()->assertSee('Movilidad inicial')->assertSee('Medición revisada');
     }
 
     public function test_clinical_history_cannot_be_created_for_another_business_client(): void
@@ -794,6 +875,31 @@ class TrebbiaFlowTest extends TestCase
             'client_id' => $client->id,
             'reason_for_visit' => 'Consulta privada',
         ]);
+    }
+
+    public function test_clinical_backfill_preserves_legacy_notes_and_can_be_retried(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->update(['industry' => 'Fisioterapia']);
+        $patient = $business->clients()->create(['name' => 'Paciente archivado']);
+        $patient->delete();
+        $record = ClinicalRecord::create([
+            'business_id' => $business->id, 'client_id' => $patient->id, 'record_date' => '2026-09-01',
+            'status' => 'final', 'evolution' => 'Texto histórico',
+        ]);
+        $migration = require database_path('migrations/2026_12_16_000300_link_existing_clinical_records.php');
+        $migration->up();
+        $migration->up();
+        $record->refresh();
+        $chart = \App\Models\ClinicalChart::findOrFail($record->clinical_chart_id);
+        $this->assertSame('HC-000001', $chart->identifier());
+        $this->assertSame('Texto histórico', $record->evolution);
+        $this->assertSame('2026-09-01', $record->record_date->toDateString());
+        $this->assertNull($record->author_id);
+        $this->assertNull($record->clinical_treatment_id);
+        $this->assertDatabaseCount('clinical_charts', 1);
+        $this->assertDatabaseCount('clinical_chart_professional', 0);
+        $this->assertTrue($chart->client->trashed());
     }
 
     public function test_clinical_history_is_hidden_for_non_health_businesses(): void

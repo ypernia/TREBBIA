@@ -16,6 +16,7 @@ class TeamController extends Controller
 {
     public function invite(Request $request): RedirectResponse
     {
+        $this->authorizeTeamManager($request);
         $business = app('activeBusiness');
         $attributes = $request->validate([
             'name' => ['nullable', 'string', 'max:140'],
@@ -65,6 +66,7 @@ class TeamController extends Controller
 
     public function updateMember(Request $request, BusinessUser $member): RedirectResponse
     {
+        $this->authorizeTeamManager($request);
         $this->authorizeMember($member);
 
         $business = app('activeBusiness');
@@ -94,6 +96,7 @@ class TeamController extends Controller
 
     public function cancelInvitation(BusinessInvitation $invitation): RedirectResponse
     {
+        $this->authorizeTeamManager(request());
         abort_unless($invitation->business_id === app('activeBusiness')->id, 404);
 
         $invitation->update(['status' => BusinessInvitation::STATUS_CANCELLED]);
@@ -126,5 +129,11 @@ class TeamController extends Controller
     private function authorizeMember(BusinessUser $member): void
     {
         abort_unless($member->business_id === app('activeBusiness')->id, 404);
+    }
+
+    private function authorizeTeamManager(Request $request): void
+    {
+        abort_unless($request->user()->businessUsers()->where('business_id', app('activeBusiness')->id)
+            ->where('is_active', true)->whereIn('role', [BusinessUser::ROLE_OWNER, BusinessUser::ROLE_ADMIN])->exists(), 403);
     }
 }

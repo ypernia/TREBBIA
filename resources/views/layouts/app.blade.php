@@ -12,10 +12,20 @@
 </head>
 <body class="min-h-screen bg-[#f6f7f4] font-sans text-[#18211f] antialiased">
     @php
+        $navigationBusiness = $activeBusiness ?? null;
         $nav = [
             ['label' => 'Inicio', 'icon' => 'home', 'href' => route('dashboard'), 'active' => request()->routeIs('dashboard')],
             ...collect(config('trebbia.modules'))
-                ->filter(fn ($item, $key) => \App\Support\ModuleAvailability::isAvailable($key, $activeBusiness ?? null))
+                ->filter(function ($item, $key) use ($navigationBusiness) {
+                    $available = \App\Support\ModuleAvailability::isAvailable($key, $navigationBusiness);
+                    if ($key !== 'historia_clinica') {
+                        return $available;
+                    }
+                    $access = app(\App\Support\ClinicalAccess::class);
+                    $professional = $access->professional($navigationBusiness, auth()->user());
+
+                    return $professional && ($available || $access->charts($professional)->exists());
+                })
                 ->map(fn ($item, $key) => [
                 'label' => $item['label'],
                 'icon' => $item['icon'] ?? 'home',

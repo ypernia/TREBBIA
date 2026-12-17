@@ -15,6 +15,8 @@ class EnsureSubscriptionAccess
         'membership.update',
         'settings.index',
         'settings.business.update',
+        'clinical-records.show',
+        'clinical-records.index',
         'logout',
     ];
 

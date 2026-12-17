@@ -119,7 +119,21 @@ Route::middleware('auth')->group(function () {
         Route::resource('profesionales', ProfessionalController::class)->except(['show']);
         Route::resource('clientes', ClientController::class);
         Route::get('/modulos/historia-clinica', [ClinicalRecordController::class, 'index'])->name('clinical-records.index');
-        Route::post('/clientes/{cliente}/historia-clinica', [ClinicalRecordController::class, 'store'])->name('clinical-records.store');
+        Route::prefix('historia-clinica')->name('clinical-records.')->controller(ClinicalRecordController::class)->group(function () {
+            Route::get('/nueva', 'create')->name('create');
+            Route::get('/pacientes', 'patients')->name('patients');
+            Route::post('/pacientes', 'newPatient')->name('patients.store');
+            Route::get('/pacientes/{cliente}', 'patientContext')->whereNumber('cliente')->name('patients.context');
+            Route::post('/registros', 'save')->name('save');
+            Route::get('/plantillas', 'templates')->name('templates');
+            Route::post('/plantillas', 'publishTemplate')->name('templates.publish');
+            Route::get('/{clinicalChart}', 'show')->whereNumber('clinicalChart')->name('show');
+            Route::patch('/{clinicalChart}/tratamientos/{treatment}', 'changeTreatment')->name('treatments.update');
+            Route::get('/{clinicalChart}/registros/{clinicalRecord}/editar', 'edit')->name('edit');
+            Route::put('/{clinicalChart}/registros/{clinicalRecord}', 'saveDraft')->name('draft.update');
+            Route::post('/{clinicalChart}/registros/{clinicalRecord}/adendas', 'addendum')->name('addendum');
+        });
+        Route::post('/clientes/{cliente}/historia-clinica', [ClinicalRecordController::class, 'save'])->name('clinical-records.store');
         Route::put('/clientes/{cliente}/historia-clinica/{clinicalRecord}', [ClinicalRecordController::class, 'update'])->name('clinical-records.update');
         Route::post('/recursos/sugeridos', [ResourceController::class, 'storeSuggestions'])->name('recursos.suggestions.store');
         Route::resource('recursos', ResourceController::class)->except(['show']);
