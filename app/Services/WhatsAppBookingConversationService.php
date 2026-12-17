@@ -6,6 +6,7 @@ use App\Contracts\BookingIntentInterpreter;
 use App\Models\Appointment;
 use App\Models\Business;
 use App\Models\Conversation;
+use App\Support\AppointmentCalendar;
 use Carbon\CarbonImmutable;
 use App\Support\BookingTime;
 use Illuminate\Validation\ValidationException;
@@ -18,7 +19,7 @@ class WhatsAppBookingConversationService
         private BookingIntentInterpreter $interpreter,
     ) {}
 
-    public function replyFor(Business $business, Conversation $conversation, string $body): string
+    public function replyFor(Business $business, Conversation $conversation, string $body, bool $live = false): string
     {
         $state = $conversation->state?->state ?? 'idle';
         $data = $conversation->state?->data ?? [];
@@ -111,10 +112,10 @@ class WhatsAppBookingConversationService
             return "Ese horario no esta disponible. Tengo estas opciones:\n\n".implode("\n", $slots)."\n\nEscribe el horario que prefieres.";
         }
 
-        return $this->confirmAppointment($business, $conversation, $data, $data['time']);
+        return $this->confirmAppointment($business, $conversation, $data, $data['time'], $live);
     }
 
-    private function confirmAppointment(Business $business, Conversation $conversation, array $data, string $time): string
+    private function confirmAppointment(Business $business, Conversation $conversation, array $data, string $time, bool $live): string
     {
         $contact = $conversation->whatsappContact;
         $settings = $this->settings($business);
@@ -136,7 +137,7 @@ class WhatsAppBookingConversationService
                     'status' => Appointment::STATUS_CONFIRMED,
                     'source_channel' => Appointment::SOURCE_WHATSAPP,
                     'source_reference' => $sourceReference,
-                    'source_metadata' => ['simulated' => ! str_starts_with($settings['mode'] ?? 'link', 'cloud_api')],
+                    'source_metadata' => ['simulated' => ! $live],
                 ]);
             } else {
                 $bookingRequest = $this->booking->createBookingRequest($business, [
@@ -146,7 +147,7 @@ class WhatsAppBookingConversationService
                     'starts_at' => $startsAt,
                     'source_channel' => Appointment::SOURCE_WHATSAPP,
                     'source_reference' => $sourceReference,
-                    'source_metadata' => ['simulated' => ! str_starts_with($settings['mode'] ?? 'link', 'cloud_api')],
+                    'source_metadata' => ['simulated' => ! $live],
                 ]);
             }
         } catch (ValidationException) {
@@ -184,7 +185,12 @@ class WhatsAppBookingConversationService
             return "Listo, tu solicitud quedo recibida. El negocio revisara y confirmara la cita.\n\nServicio: {$bookingRequest->service->name}\nFecha: ".$bookingRequest->starts_at->format('d/m/Y')."\nHora: ".$bookingRequest->starts_at->format('H:i')."\nProfesional: {$bookingRequest->professional->name}";
         }
 
-        return $settings['confirmation_message']."\n\nServicio: {$appointment->service->name}\nFecha: ".$appointment->starts_at->format('d/m/Y')."\nHora: ".$appointment->starts_at->format('H:i')."\nProfesional: {$appointment->professional->name}";
+        $start = $appointment->localStart($business->timezone);
+        $reply = $settings['confirmation_message']."\n\nServicio: {$appointment->service->name}\nFecha: ".$start->format('d/m/Y')."\nHora: ".$start->format('H:i')."\nProfesional: {$appointment->professional->name}";
+
+        return $live && AppointmentCalendar::canExport($appointment)
+            ? $reply."\n\nAgregar a mi calendario: ".AppointmentCalendar::link($business, $appointment)
+            : $reply;
     }
 
     private function bookingSourceReference(Business $business, Conversation $conversation, array $data, string $time): string

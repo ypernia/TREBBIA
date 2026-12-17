@@ -103,7 +103,7 @@ class MetaWhatsAppWebhookController extends Controller
             return;
         }
 
-        $reply = $this->bookingConversation->replyFor($business, $conversation->fresh(['state', 'whatsappContact']), $body);
+        $reply = $this->bookingConversation->replyFor($business, $conversation->fresh(['state', 'whatsappContact']), $body, live: true);
         $outgoing = $this->conversations->recordOutgoing($conversation->fresh(), $reply, ['provider' => 'meta_cloud_api']);
         $result = $this->cloudApi->sendText($account, $from, $reply);
 

@@ -16,7 +16,9 @@ use App\Support\TimeInput;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -107,7 +109,10 @@ class PublicBookingController extends Controller
 
                 $this->notifier->notify($business, $bookingRequest, true);
 
-                return redirect()->route('public-booking.request-confirmation', [$business->slug, 'bookingRequest' => $bookingRequest->id]);
+                return redirect()->to(URL::temporarySignedRoute('public-booking.request-confirmation', now()->addHour(), [
+                    'business' => $business->slug,
+                    'bookingRequest' => $bookingRequest->id,
+                ]));
             }
 
             $appointment = $this->booking->createAppointment($business, [
@@ -148,24 +153,24 @@ class PublicBookingController extends Controller
                 ->with('booking_alternatives', $alternatives);
         }
 
-        return redirect()->route('public-booking.confirmation', [$business->slug, 'appointment' => $appointment->id]);
+        return $this->redirectToConfirmation($business, $appointment);
     }
 
-    public function requestConfirmation(Business $business, BookingRequest $bookingRequest): View
+    public function requestConfirmation(Business $business, BookingRequest $bookingRequest): Response
     {
         abort_unless($this->publicBookingEnabled($business), 404);
         abort_unless($bookingRequest->business_id === $business->id, 404);
 
         $bookingRequest->load(['client', 'professional', 'service']);
 
-        return view('public-booking.confirmation', [
+        return response()->view('public-booking.confirmation', [
             'business' => $business,
             'appointment' => null,
             'bookingRequest' => $bookingRequest,
-        ]);
+        ], 200, ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
     }
 
-    public function confirmation(Business $business, int $appointment): View
+    public function confirmation(Business $business, int $appointment): Response
     {
         abort_unless($this->publicBookingEnabled($business), 404);
 
@@ -174,11 +179,11 @@ class PublicBookingController extends Controller
             ->whereKey($appointment)
             ->firstOrFail();
 
-        return view('public-booking.confirmation', [
+        return response()->view('public-booking.confirmation', [
             'business' => $business,
             'appointment' => $appointment,
             'bookingRequest' => null,
-        ]);
+        ], 200, ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
     }
 
     public function confirmProposal(Business $business, BookingRequest $bookingRequest, AppointmentNotificationService $notifications): View|RedirectResponse
@@ -225,7 +230,15 @@ class PublicBookingController extends Controller
 
         $notifications->bookingAlternativeAcceptedByClient($appointment);
 
-        return redirect()->route('public-booking.confirmation', [$business->slug, 'appointment' => $appointment->id]);
+        return $this->redirectToConfirmation($business, $appointment);
+    }
+
+    private function redirectToConfirmation(Business $business, Appointment $appointment): RedirectResponse
+    {
+        return redirect()->to(URL::temporarySignedRoute('public-booking.confirmation', now()->addHour(), [
+            'business' => $business->slug,
+            'appointment' => $appointment->id,
+        ]));
     }
 
     public function rejectProposal(Business $business, BookingRequest $bookingRequest, AppointmentNotificationService $notifications): View

@@ -49,6 +49,11 @@
         ? route('dashboard')
         : route('public-booking.show', $business->slug);
     $actionText = $isBusinessRecipient ? 'Revisar en TREBBIA' : 'Crear nueva reserva';
+    $calendarUrl = ! $isBusinessRecipient && $reservation instanceof \App\Models\Appointment
+        && \App\Support\AppointmentCalendar::canExport($reservation)
+        && in_array($event, ['appointment_confirmed', 'public_appointment_confirmed', 'booking_alternative_accepted', 'appointment_rescheduled'], true)
+        ? \App\Support\AppointmentCalendar::link($business, $reservation)
+        : null;
 @endphp
 
 <!DOCTYPE html>
@@ -134,10 +139,16 @@
                                 @if ($event === 'booking_alternative_proposed' && $actions)
                                     <a href="{{ $actions['confirm_url'] }}" style="display:inline-block;background:#24695f;color:#ffffff;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">Confirmar nuevo horario</a>
                                     <a href="{{ $actions['reject_url'] }}" style="display:inline-block;margin-left:8px;background:#eef2ef;color:#245f57;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">No puedo asistir</a>
+                                @elseif ($calendarUrl)
+                                    <a href="{{ $calendarUrl }}" style="display:inline-block;background:#24695f;color:#ffffff;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">Agregar a mi calendario</a>
                                 @else
                                     <a href="{{ $actionUrl }}" style="display:inline-block;background:#24695f;color:#ffffff;text-decoration:none;font-weight:700;padding:13px 18px;border-radius:8px;">{{ $actionText }}</a>
                                 @endif
                             </p>
+
+                            @if (in_array($event, ['appointment_rescheduled', 'appointment_cancelled'], true) && ! $isBusinessRecipient)
+                                <p style="color:#64748b;font-size:13px;">Si ya guardaste esta cita en un calendario, {{ $event === 'appointment_cancelled' ? 'retira el evento' : 'actualiza el horario' }}.</p>
+                            @endif
 
                             <p style="margin:24px 0 0;color:#64748b;font-size:13px;line-height:1.6;">
                                 Este correo fue enviado automaticamente desde Notificaciones TREBBIA.

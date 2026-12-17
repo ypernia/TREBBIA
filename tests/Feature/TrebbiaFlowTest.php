@@ -2755,7 +2755,7 @@ class TrebbiaFlowTest extends TestCase
 
         Mail::fake();
 
-        $this->post(route('public-booking.store', $business->slug), [
+        $confirmation = $this->post(route('public-booking.store', $business->slug), [
             'service_id' => $service->id,
             'professional_id' => $professional->id,
             'date' => '2026-09-07',
@@ -2763,6 +2763,8 @@ class TrebbiaFlowTest extends TestCase
             'client_name' => 'Cliente Confirmado',
             'client_email' => 'confirmado@example.com',
         ])->assertRedirect();
+
+        $this->get($confirmation->headers->get('Location'))->assertOk()->assertSee('Agregar a mi calendario');
 
         Mail::assertSent(AppointmentTransactionalNotification::class, function (AppointmentTransactionalNotification $mail): bool {
             return $mail->event === 'public_appointment_confirmed'
@@ -2775,6 +2777,7 @@ class TrebbiaFlowTest extends TestCase
             return $mail->event === 'appointment_confirmed'
                 && $mail->recipientType === 'client'
                 && $mail->hasTo('confirmado@example.com')
+                && str_contains($mail->render(), 'Agregar a mi calendario')
                 && $mail->reservation instanceof Appointment;
         });
 
@@ -2782,6 +2785,43 @@ class TrebbiaFlowTest extends TestCase
             'business_id' => $business->id,
             'status' => 'confirmed',
         ]);
+    }
+
+    public function test_calendar_export_is_private_signed_and_tracks_the_current_appointment(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-09-01 12:00:00', 'UTC'));
+        [, $business] = $this->tenantUser();
+        [, $other] = $this->tenantUser('Otro calendario', 'other-calendar@example.com');
+        $business->update(['timezone' => 'America/Bogota']);
+        $client = $business->clients()->create(['name' => 'Nombre reservado']);
+        $service = $business->services()->create(['name' => 'Servicio sensible', 'duration_minutes' => 60]);
+        $professional = $business->professionals()->create(['name' => 'Profesional']);
+        $appointment = $business->appointments()->create([
+            'client_id' => $client->id, 'service_id' => $service->id, 'professional_id' => $professional->id,
+            'starts_at' => '2026-09-07 23:30:00', 'ends_at' => '2026-09-08 00:30:00', 'status' => 'confirmed',
+        ]);
+        $calendar = \App\Support\AppointmentCalendar::link($business, $appointment);
+        $download = \App\Support\AppointmentCalendar::link($business, $appointment, download: true);
+        $params = ['business' => $business->slug, 'appointment' => $appointment->id];
+        $this->get(route('public-booking.confirmation', $params))->assertForbidden();
+        $this->get(route('public-booking.calendar.show', $params))->assertForbidden();
+        $this->get($calendar.'&changed=1')->assertForbidden();
+        $this->get(\App\Support\AppointmentCalendar::link($other, $appointment))->assertNotFound();
+        $this->get($calendar)->assertOk()->assertSee('07/09/2026 23:30')->assertSee('08/09/2026 00:30')
+            ->assertSee('dates=20260908T043000Z%2F20260908T053000Z')->assertDontSee('Nombre reservado');
+        $file = $this->get($download)->assertOk()->assertHeader('Content-Type', 'text/calendar; charset=UTF-8')
+            ->assertSee("DTSTART:20260908T043000Z\r\nDTEND:20260908T053000Z", false)
+            ->assertSee('TRIGGER:-PT15M')->assertDontSee('Servicio sensible')->getContent();
+        preg_match('/^UID:(.+)\r$/m', $file, $uid);
+
+        $appointment->update(['starts_at' => '2026-09-09 09:00:00', 'ends_at' => '2026-09-09 10:00:00']);
+        $this->get($download)->assertOk()->assertSee('DTSTART:20260909T140000Z')->assertSee('UID:'.$uid[1]);
+        $appointment->update(['status' => 'cancelled']);
+        $this->get($calendar)->assertOk()->assertSee('Cita cancelada')->assertDontSee('Descargar archivo');
+        $this->get($download)->assertNotFound();
+
+        $this->travelTo(CarbonImmutable::parse('2026-09-17 12:00:00', 'UTC'));
+        $this->get($calendar)->assertForbidden();
     }
 
     public function test_booking_mail_agenda_and_database_use_each_business_local_clock(): void
@@ -3898,7 +3938,9 @@ class TrebbiaFlowTest extends TestCase
         ]);
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/1234567890/messages')
-            && $request['to'] === '573001112233');
+            && $request['to'] === '573001112233'
+            && str_contains($request['text']['body'], 'Agregar a mi calendario:')
+            && str_contains($request['text']['body'], 'signature='));
     }
 
     private function tenantUser(string $businessName = 'Clinica Demo', string $email = 'owner@example.com'): array
