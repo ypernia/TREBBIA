@@ -3943,6 +3943,26 @@ class TrebbiaFlowTest extends TestCase
             && str_contains($request['text']['body'], 'signature='));
     }
 
+    public function test_google_calendar_explains_when_the_api_is_disabled(): void
+    {
+        config(['services.google_calendar.client_id' => 'fake-id', 'services.google_calendar.client_secret' => 'fake-secret']);
+        [$owner, $business] = $this->tenantUser();
+        $business->professionals()->create(['name' => 'Perfil propio', 'user_id' => $owner->id, 'is_active' => true]);
+        $this->withSession(['business_id' => $business->id]);
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response(['refresh_token' => 'refresh', 'access_token' => 'access', 'expires_in' => 3600]),
+            'www.googleapis.com/calendar/v3/calendars' => Http::response([
+                'error' => ['details' => [['reason' => 'SERVICE_DISABLED']]],
+            ], 403),
+        ]);
+        $location = $this->post(route('google-calendar.connect'))->assertRedirect()->headers->get('Location');
+        parse_str(parse_url($location, PHP_URL_QUERY), $params);
+        $this->get(route('google-calendar.callback', ['state' => $params['state'], 'code' => 'fake-code']))
+            ->assertRedirect(route('google-calendar.show'))
+            ->assertSessionHasErrors(['calendar' => 'Habilita Google Calendar API en el mismo proyecto de Google Cloud donde creaste las credenciales de TREBBIA.']);
+        $this->assertDatabaseCount('google_calendar_connections', 0);
+    }
+
     public function test_google_calendar_connects_and_syncs_only_the_professionals_confirmed_appointments(): void
     {
         config(['services.google_calendar.client_id' => 'fake-id', 'services.google_calendar.client_secret' => 'fake-secret']);
