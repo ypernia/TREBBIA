@@ -3943,6 +3943,101 @@ class TrebbiaFlowTest extends TestCase
             && str_contains($request['text']['body'], 'signature='));
     }
 
+    public function test_google_calendar_connects_and_syncs_only_the_professionals_confirmed_appointments(): void
+    {
+        config(['services.google_calendar.client_id' => 'fake-id', 'services.google_calendar.client_secret' => 'fake-secret']);
+        $this->travelTo(CarbonImmutable::parse('2026-09-01 12:00:00', 'UTC'));
+        [$owner, $business] = $this->tenantUser();
+        $this->openWeekday($business, 1);
+        $service = $business->services()->create(['name' => 'Servicio privado', 'duration_minutes' => 60, 'is_active' => true]);
+        $client = $business->clients()->create(['name' => 'Paciente reservado', 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Perfil propio', 'user_id' => $owner->id, 'is_active' => true]);
+        $other = $business->professionals()->create(['name' => 'Sin conectar', 'is_active' => true]);
+        $appointments = app(\App\Services\BookingEngine::class);
+        $sync = app(\App\Services\GoogleCalendarSync::class);
+        $base = ['client_id' => $client->id, 'service_id' => $service->id, 'professional_id' => $professional->id];
+        $confirmed = $appointments->createAppointment($business, $base + [
+            'status' => 'confirmed', 'starts_at' => CarbonImmutable::parse('2026-09-07 09:00', 'America/Bogota'),
+        ]);
+        $appointments->createAppointment($business, $base + [
+            'status' => 'scheduled', 'starts_at' => CarbonImmutable::parse('2026-09-07 10:00', 'America/Bogota'),
+        ]);
+        $this->withSession(['business_id' => $business->id]);
+        $this->get(route('google-calendar.show'))->assertOk()->assertSee('Conectar Google Calendar');
+        $this->get(route('google-calendar.callback', ['state' => 'incorrecto']))->assertForbidden();
+
+        $remote = [];
+        $limited = true;
+        Http::preventStrayRequests();
+        Http::fake(function ($request) use (&$remote, &$limited) {
+            if ($request->url() === 'https://oauth2.googleapis.com/token') {
+                return Http::response(['refresh_token' => 'refresh-ficticio', 'access_token' => 'access-ficticio', 'expires_in' => 3600]);
+            }
+            $path = parse_url($request->url(), PHP_URL_PATH);
+            if ($path === '/calendar/v3/calendars') {
+                return Http::response(['id' => 'demo-calendar']);
+            }
+            $id = basename($path);
+            if ($limited && $request->method() === 'PATCH') {
+                $limited = false;
+
+                return Http::response([], 429, ['Retry-After' => '120']);
+            }
+
+            return match ($request->method()) {
+                'POST' => Http::response($remote[$request['id']] = $request->data(), 201),
+                'PATCH' => isset($remote[$id]) ? Http::response($remote[$id] = $request->data()) : Http::response([], 404),
+                'DELETE' => Http::response(tap([], function () use (&$remote, $id): void {
+                    unset($remote[$id]);
+                }), 204),
+            };
+        });
+        $location = $this->post(route('google-calendar.connect'))->assertRedirect()->headers->get('Location');
+        parse_str(parse_url($location, PHP_URL_QUERY), $params);
+        $this->assertSame('S256', $params['code_challenge_method']);
+        $this->get(route('google-calendar.callback', ['state' => $params['state'], 'code' => 'fake-code']))
+            ->assertRedirect(route('google-calendar.show'))->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('google_calendar_events', 1);
+        $connection = \App\Models\GoogleCalendarConnection::firstOrFail();
+        $this->assertSame('refresh-ficticio', $connection->refresh_token);
+        $this->assertNotSame('refresh-ficticio', $connection->getRawOriginal('refresh_token'));
+
+        $this->assertSame(1, $sync->run());
+        $this->assertSame([], $remote);
+        $this->assertDatabaseHas('google_calendar_events', ['attempts' => 1, 'last_error' => 'HTTP 429']);
+        $this->assertSame(0, $sync->run());
+        $this->travel(2)->minutes();
+        $this->assertSame(1, $sync->run());
+        $this->assertSame(0, $sync->run());
+        $id = array_key_first($remote);
+        $this->assertSame('2026-09-07T09:00:00-05:00', $remote[$id]['start']['dateTime']);
+        $this->assertSame('Cita programada', $remote[$id]['summary']);
+        $this->assertStringNotContainsString($client->name, json_encode($remote[$id]));
+        $this->assertStringNotContainsString($service->name, json_encode($remote[$id]));
+        $this->patch(route('google-calendar.preferences'), ['reminder_minutes' => 30])->assertRedirect();
+        $appointments->updateAppointment($confirmed, [
+            'starts_at' => CarbonImmutable::parse('2026-09-07 11:00', 'America/Bogota'),
+        ]);
+        $sync->run();
+        $this->assertSame([$id], array_keys($remote));
+        $this->assertSame('2026-09-07T11:00:00-05:00', $remote[$id]['start']['dateTime']);
+        $this->assertSame(30, $remote[$id]['reminders']['overrides'][0]['minutes']);
+        $startsAt = CarbonImmutable::parse('2026-09-07 11:00', 'America/Bogota');
+        $appointments->updateAppointment($confirmed, ['professional_id' => $other->id, 'starts_at' => $startsAt]);
+        $sync->run();
+        $this->assertSame([], $remote);
+
+        $appointments->updateAppointment($confirmed, ['professional_id' => $professional->id, 'starts_at' => $startsAt]);
+        $sync->run();
+        $this->assertNotSame($id, array_key_first($remote));
+        $appointments->archiveAppointment($confirmed);
+        $sync->run();
+        $this->assertSame([], $remote);
+        $this->delete(route('google-calendar.disconnect'))->assertRedirect();
+        $this->assertNull($connection->fresh()->refresh_token);
+        $this->assertDatabaseCount('google_calendar_events', 0);
+    }
+
     private function tenantUser(string $businessName = 'Clinica Demo', string $email = 'owner@example.com'): array
     {
         $user = User::factory()->create(['email' => $email]);

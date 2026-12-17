@@ -17,6 +17,13 @@ Artisan::command('booking-proposals:expire', function () {
 
 Schedule::command('booking-proposals:expire')->everyFiveMinutes()->withoutOverlapping();
 
+Artisan::command('google-calendar:sync', function () {
+    $count = app(\App\Services\GoogleCalendarSync::class)->run();
+    $this->info("Operaciones de calendario revisadas: {$count}");
+});
+
+Schedule::command('google-calendar:sync')->everyMinute()->withoutOverlapping(10);
+
 Artisan::command('clinical:access {businessId} {chartNumber} {email} {--revoke} {--actor=} {--reason=}', function (string $businessId, string $chartNumber, string $email): int {
     $business = Business::findOrFail($businessId);
     $chart = ClinicalChart::where('business_id', $business->id)->where('number', $chartNumber)->firstOrFail();

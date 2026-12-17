@@ -17,6 +17,8 @@ class EnsureSubscriptionAccess
         'settings.business.update',
         'clinical-records.show',
         'clinical-records.index',
+        'google-calendar.show',
+        'google-calendar.disconnect',
         'logout',
     ];
 

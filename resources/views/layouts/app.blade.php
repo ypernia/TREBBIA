@@ -13,8 +13,11 @@
 <body class="min-h-screen bg-[#f6f7f4] font-sans text-[#18211f] antialiased">
     @php
         $navigationBusiness = $activeBusiness ?? null;
+        $hasCalendarProfile = auth()->check() && $navigationBusiness?->professionals()
+            ->where('user_id', auth()->id())->where('is_active', true)->count() === 1;
         $nav = [
             ['label' => 'Inicio', 'icon' => 'home', 'href' => route('dashboard'), 'active' => request()->routeIs('dashboard')],
+            ...($hasCalendarProfile ? [['label' => 'Mi calendario', 'icon' => 'calendar', 'href' => route('google-calendar.show'), 'active' => request()->routeIs('google-calendar.*')]] : []),
             ...collect(config('trebbia.modules'))
                 ->filter(function ($item, $key) use ($navigationBusiness) {
                     $available = \App\Support\ModuleAvailability::isAvailable($key, $navigationBusiness);

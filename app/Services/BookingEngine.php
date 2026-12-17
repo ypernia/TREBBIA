@@ -211,6 +211,7 @@ class BookingEngine
                 'source_metadata' => $attributes['source_metadata'] ?? null,
                 'notes' => $attributes['notes'] ?? null,
             ]);
+            app(GoogleCalendarSync::class)->record($appointment);
 
             if (in_array($sourceChannel, [Appointment::SOURCE_PUBLIC_BOOKING, Appointment::SOURCE_WHATSAPP], true)
                 && ! isset($attributes['source_metadata']['booking_request_id'])) {
@@ -430,6 +431,7 @@ class BookingEngine
 
             $scheduleChanged = $lockedAppointment->isDirty(['starts_at', 'ends_at']);
             $lockedAppointment->save();
+            app(GoogleCalendarSync::class)->record($lockedAppointment);
 
             if (! $wasCancelled && $status === Appointment::STATUS_CANCELLED) {
                 BookingNotification::recordSchedule($business, $lockedAppointment, BookingNotification::CANCELLED);
@@ -454,6 +456,7 @@ class BookingEngine
                 BookingNotification::recordSchedule($locked->business, $locked, BookingNotification::CANCELLED);
             }
             $locked->delete();
+            app(GoogleCalendarSync::class)->record($locked);
 
             return $cancelled;
         });

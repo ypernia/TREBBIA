@@ -99,6 +99,13 @@ Route::middleware('auth')->group(function () {
     Route::post('/empresa/nueva', [BusinessSetupController::class, 'store'])->name('business.store');
 
     Route::middleware(['business', 'subscription'])->group(function () {
+        Route::prefix('mi-calendario')->name('google-calendar.')->controller(\App\Http\Controllers\GoogleCalendarController::class)->group(function () {
+            Route::get('/', 'show')->name('show');
+            Route::post('/conectar', 'connect')->name('connect');
+            Route::get('/google/callback', 'callback')->name('callback');
+            Route::patch('/', 'preferences')->name('preferences');
+            Route::delete('/', 'disconnect')->name('disconnect');
+        });
         Route::get('/onboarding/{step?}', [OnboardingController::class, 'show'])->name('onboarding.show');
         Route::post('/onboarding/{step}', [OnboardingController::class, 'store'])->name('onboarding.store');
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
