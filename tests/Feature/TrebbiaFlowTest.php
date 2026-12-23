@@ -2391,6 +2391,44 @@ class TrebbiaFlowTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_superadmin_can_invite_a_customer_and_the_trial_starts_when_the_customer_creates_a_business(): void
+    {
+        $superadmin = User::factory()->create([
+            'platform_role' => 'superadmin', 'platform_access_enabled_at' => now(), 'platform_permissions' => ['*'],
+        ]);
+        config(['mail.default' => 'smtp', 'mail.mailers.smtp.transport' => 'array']);
+        $data = ['name' => 'Cliente invitado', 'email' => 'invitado@example.com'];
+        $this->actingAs(User::factory()->create())->post(route('admin.users.store'), $data)->assertForbidden();
+        $this->actingAs($superadmin)->post(route('admin.users.store'), $data)
+            ->assertRedirect(route('admin.users.index', ['q' => $data['email']]))->assertSessionHasNoErrors();
+        $customer = User::where('email', $data['email'])->sole();
+        $this->assertNotNull($customer->assisted_invite_key);
+        $this->assertFalse($customer->isPlatformAdmin());
+        $this->assertDatabaseCount('subscriptions', 0);
+        $this->assertDatabaseHas('platform_audit_logs', ['user_id' => $superadmin->id, 'action' => 'assisted_user_created', 'auditable_id' => $customer->id]);
+        $oldLink = URL::temporarySignedRoute('assisted-invitation.show', now()->addDays(7), ['key' => $customer->assisted_invite_key]);
+        $this->post(route('admin.users.invitation', $customer))->assertRedirect();
+        $link = URL::temporarySignedRoute('assisted-invitation.show', now()->addDays(7), ['key' => $customer->fresh()->assisted_invite_key]);
+        $this->post(route('logout'))->assertRedirect();
+        $this->get($oldLink)->assertNotFound();
+        $this->get($link.'&changed=1')->assertForbidden();
+        $this->get($link)->assertOk()->assertSee('Activa tu cuenta');
+        $password = ['password' => 'Prueba-segura-2026', 'password_confirmation' => 'Prueba-segura-2026'];
+        $this->from($link)->post($link, $password)->assertSessionHasErrors('accept_trial');
+        $this->post($link, $password + ['accept_trial' => 1])->assertRedirect(route('business.create'));
+        $this->assertAuthenticatedAs($customer);
+        $this->assertNull($customer->fresh()->assisted_invite_key);
+        $this->assertDatabaseCount('subscriptions', 0);
+
+        $this->post(route('business.store'), [
+            'name' => 'Negocio invitado', 'industry' => 'Fisioterapia', 'timezone' => 'America/Bogota',
+        ])->assertRedirect();
+        $business = $customer->ownedBusinesses()->sole();
+        $this->assertDatabaseHas('subscriptions', ['business_id' => $business->id, 'status' => 'trialing', 'plan_id' => null]);
+        $this->post(route('logout'));
+        $this->get($link)->assertNotFound();
+    }
+
     public function test_superadmin_can_update_subscription_and_audit_is_recorded(): void
     {
         [, $business] = $this->tenantUser();

@@ -35,6 +35,8 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'assisted_invite_key',
+        'assisted_invite_key',
     ];
 
     /**

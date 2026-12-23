@@ -67,6 +67,10 @@ Route::post('/webhooks/meta/whatsapp', [MetaWhatsAppWebhookController::class, 'r
 Route::middleware('guest')->group(function () {
     Route::get('/registro', [AuthController::class, 'showRegister'])->name('register');
     Route::post('/registro', [AuthController::class, 'register'])->name('register.store');
+    Route::get('/invitacion/{key}', [\App\Http\Controllers\AssistedInvitationController::class, 'show'])->middleware('signed')->name('assisted-invitation.show');
+    Route::post('/invitacion/{key}', [\App\Http\Controllers\AssistedInvitationController::class, 'accept'])->middleware(['signed', 'throttle:10,1']);
+    Route::get('/invitacion/{key}', [\App\Http\Controllers\AssistedInvitationController::class, 'show'])->middleware('signed')->name('assisted-invitation.show');
+    Route::post('/invitacion/{key}', [\App\Http\Controllers\AssistedInvitationController::class, 'accept'])->middleware(['signed', 'throttle:10,1']);
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login'])->name('login.store');
     Route::get('/forgot-password', [PasswordResetLinkController::class, 'create'])->name('password.request');
@@ -86,6 +90,10 @@ Route::middleware('auth')->group(function () {
             Route::get('/businesses', [AdminBusinessController::class, 'index'])->name('businesses.index');
             Route::get('/businesses/{business}', [AdminBusinessController::class, 'show'])->name('businesses.show');
             Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
+            Route::post('/users', [AdminUserController::class, 'store'])->name('users.store');
+            Route::post('/users/{user}/invitation', [AdminUserController::class, 'resend'])->name('users.invitation');
+            Route::post('/users', [AdminUserController::class, 'store'])->name('users.store');
+            Route::post('/users/{user}/invitation', [AdminUserController::class, 'resend'])->name('users.invitation');
             Route::get('/subscriptions', [AdminSubscriptionController::class, 'index'])->name('subscriptions.index');
             Route::patch('/subscriptions/{subscription}', [AdminSubscriptionController::class, 'update'])->name('subscriptions.update');
             Route::get('/payments', [AdminManualPaymentController::class, 'index'])->name('payments.index');
