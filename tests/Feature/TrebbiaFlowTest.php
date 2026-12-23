@@ -806,6 +806,25 @@ class TrebbiaFlowTest extends TestCase
         $this->assertNull($record->fresh()->finalized_at);
     }
 
+    public function test_clinical_autosave_prevents_duplicates_and_stale_writes(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->update(['industry' => 'Fisioterapia']);
+        $business->professionals()->create(['name' => 'Profesional', 'is_active' => true, 'user_id' => $user->id]);
+        $client = $business->clients()->create(['name' => 'Paciente', 'is_active' => true]);
+        $payload = ['client_id' => $client->id, 'record_date' => '2026-12-22', 'reason_for_visit' => 'Valoración',
+            'draft_key' => (string) \Illuminate\Support\Str::uuid(), 'status' => 'draft'];
+        $this->withSession(['business_id' => $business->id]);
+        $draft = $this->postJson(route('clinical-records.save'), $payload)->assertOk()->assertJsonPath('revision', 0)->json();
+        $this->postJson(route('clinical-records.save'), $payload)->assertConflict();
+        $this->putJson($draft['action'], $payload + ['draft_revision' => 0])->assertOk()->assertJsonPath('revision', 1);
+        $this->putJson($draft['action'], array_replace($payload, ['status' => 'final', 'draft_revision' => 0]))->assertConflict();
+        $this->assertDatabaseCount('clinical_records', 1);
+        $this->assertDatabaseHas('clinical_records', ['status' => 'draft', 'draft_revision' => 1]);
+        $this->put($draft['action'], array_replace($payload, ['status' => 'final', 'draft_revision' => 1]))->assertRedirect();
+        $this->assertDatabaseHas('clinical_records', ['status' => 'final']);
+    }
+
     public function test_clinical_chart_requires_an_explicit_patient_grant(): void
     {
         [$owner, $business] = $this->tenantUser();
@@ -2772,6 +2791,37 @@ class TrebbiaFlowTest extends TestCase
             'service_id' => $service->id,
             'starts_at' => '2026-09-07 09:00:00',
         ]);
+    }
+
+    public function test_invalid_date_filters_show_a_recoverable_message(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->settings()->firstOrCreate([])->update([
+            'public_booking_settings' => ['allow_public_booking' => true],
+        ]);
+        $this->actingAs($user)->withSession(['business_id' => $business->id]);
+        $this->get(route('agenda.index', ['date' => '2026-02-30']))->assertOk()->assertSee('La fecha de Agenda no es válida');
+        $this->get(route('reports.index', ['start_date' => 'inválida']))->assertOk()->assertSee('Una fecha del reporte no es válida');
+        $this->get(route('public-booking.show', ['business' => $business->slug, 'date' => '2026-02-30']))
+            ->assertOk()->assertSee('La fecha no es válida');
+    }
+
+    public function test_public_booking_plan_limits_do_not_suggest_other_times(): void
+    {
+        [, $business] = $this->tenantUser();
+        config(['trebbia.trial.limits.monthly_appointments' => 0]);
+        $business->settings()->firstOrCreate([])->update([
+            'public_booking_settings' => ['allow_public_booking' => true, 'require_manual_confirmation' => false],
+        ]);
+        $service = $business->services()->create(['name' => 'Consulta', 'duration_minutes' => 60, 'is_active' => true]);
+        $professional = $business->professionals()->create(['name' => 'Profesional', 'is_active' => true]);
+        $response = $this->post(route('public-booking.store', $business->slug), [
+            'service_id' => $service->id, 'professional_id' => $professional->id, 'date' => '2026-09-07',
+            'starts_at' => '10:00', 'client_name' => 'Paciente de prueba',
+        ]);
+        $response->assertSessionHasErrors(['booking' => 'Por ahora no podemos confirmar tu reserva en línea. Contacta al negocio para coordinar tu cita.'])
+            ->assertSessionHas('booking_alternatives', []);
+        $this->assertDatabaseCount('appointments', 0);
     }
 
     public function test_public_booking_can_confirm_automatically_from_settings(): void

@@ -26,7 +26,7 @@
     </section>
 
     @unless ($patient)
-        <section class="trebbia-card mb-4 p-4">
+        <section id="clinical-patient-picker" class="trebbia-card mb-4 p-4">
             <label class="trebbia-label" for="clinical-patient-search">Buscar paciente por nombre, documento, teléfono o correo</label>
             <input class="trebbia-input" id="clinical-patient-search" type="search" autocomplete="off">
             <p id="clinical-patient-status" class="my-2 text-sm" role="status"></p>
@@ -58,6 +58,8 @@
         @if ($record)
             @method('PUT')
         @endif
+        <input type="hidden" name="draft_key" value="{{ old('draft_key', (string) \Illuminate\Support\Str::uuid()) }}">
+        <input type="hidden" name="draft_revision" value="{{ $record?->draft_revision }}">
         <input type="hidden" id="clinical-client-id" name="client_id" value="{{ $patient?->id }}">
         @if ($appointment)
             <input type="hidden" name="appointment_id" value="{{ $appointment->id }}">
@@ -71,7 +73,7 @@
                 <input type="hidden" name="template_version" value="{{ \Illuminate\Support\Facades\Crypt::encryptString($business->id.':'.$kind.':'.($version ?? 0)) }}">
                 <p class="font-bold">{{ $kinds[$kind] }}</p>
                 @unless ($record)
-                    <div class="flex flex-wrap gap-2 text-sm">
+                    <div id="clinical-kind-links" class="flex flex-wrap gap-2 text-sm">
                         @foreach (array_diff_key($kinds, [$kind => true]) as $option => $label)
                             <a class="font-bold text-[#245f57]" href="{{ route('clinical-records.create', array_filter(['kind' => $option, 'client_id' => $patient?->id, 'appointment_id' => $appointment?->id])) }}">{{ $label }}</a>
                         @endforeach
@@ -80,7 +82,7 @@
             </div>
         </div>
         @unless ($record)
-            <details class="rounded-md border border-[#d7ddd7] p-3" @if($treatments->isNotEmpty()) open @endif>
+            <details id="clinical-treatment-fields" class="rounded-md border border-[#d7ddd7] p-3" @if($treatments->isNotEmpty()) open @endif>
                 <summary class="cursor-pointer font-bold">Tratamiento</summary>
                 <div class="mt-3 grid gap-3 sm:grid-cols-2">
                         <label id="clinical-treatment-choice" @if($treatments->isEmpty()) hidden @endif>Continuar tratamiento
@@ -139,6 +141,7 @@
                 </div>
             </details>
         @endif
+        <p id="clinical-autosave-status" role="status" class="text-sm"></p>
         <div class="flex flex-wrap gap-2 border-t border-[#d7ddd7] pt-4">
             <button class="trebbia-button trebbia-button-secondary" name="status" value="draft" @disabled(!$patient)>Guardar borrador</button>
             <button class="trebbia-button" name="status" value="final" @disabled(!$patient)>Finalizar atención</button>
@@ -162,7 +165,16 @@
             const businessDate = @js(now($business->timezone)->toDateString());
             const retryContext = document.getElementById('clinical-context-retry');
             let contextRequest;
+            let saving = false;
+            let saveTimer;
+            let changeVersion = 0;
+            let staleDraft = false;
+            let creating = false;
+            const saveStatus = document.getElementById('clinical-autosave-status');
+            const patientPicker = document.getElementById('clinical-patient-picker');
+            const treatmentFields = document.getElementById('clinical-treatment-fields');
             function selectPatient(patient) {
+                if (saving || (form.elements._method && selected?.id !== patient.id)) return;
                 if (selected && String(selected.id) !== String(patient.id) &&
                     !window.confirm('¿Cambiar el paciente? Se descartarán los datos de la atención que estás preparando.')) return;
                 if (selected && String(selected.id) !== String(patient.id)) form.reset();
@@ -176,6 +188,7 @@
                     age !== null && age >= 0 ? age + ' años' : null].filter(Boolean).join(' · ');
                 form.querySelectorAll('button[name="status"]').forEach(button => button.disabled = false);
                 if (retryContext) loadPatientContext(patient);
+                if (changed) scheduleAutosave();
             }
             function loadPatientContext(patient) {
                 contextRequest?.abort();
@@ -210,15 +223,82 @@
             }
             retryContext?.addEventListener('click', () => loadPatientContext(selected));
             if (selected) selectPatient(selected);
-            form.addEventListener('input', () => changed = true);
+            function scheduleAutosave() {
+                clearTimeout(saveTimer);
+                if (patientId.value && !staleDraft) saveTimer = setTimeout(saveDraft, 15000);
+            }
+
+            async function saveDraft() {
+                if (!changed || saving || staleDraft || !patientId.value) return;
+                if (creating || (retryContext && chartNumber.textContent === 'Buscando expediente…')) {
+                    scheduleAutosave();
+                    return;
+                }
+                const version = changeVersion;
+                const data = new FormData(form);
+                data.set('status', 'draft');
+                saving = true;
+                if (patientPicker) patientPicker.inert = true;
+                if (treatmentFields) treatmentFields.inert = true;
+                saveStatus.textContent = 'Guardando borrador…';
+                try {
+                    const response = await fetch(form.action, {
+                        method: 'POST', headers: {Accept: 'application/json'}, body: data,
+                    });
+                    if (response.status === 409) {
+                        staleDraft = true;
+                        saveStatus.textContent = 'Este borrador cambió. Consulta la versión guardada en Historia clínica.';
+                        return;
+                    }
+                    if (!response.ok || response.redirected) throw Error();
+                    const draft = await response.json();
+                    form.action = draft.action;
+                    if (!form.elements._method) {
+                        const method = document.createElement('input');
+                        method.type = 'hidden';
+                        method.name = '_method';
+                        method.value = 'PUT';
+                        form.append(method);
+                    }
+                    form.elements.draft_revision.value = draft.revision;
+                    chartNumber.textContent = draft.chart;
+                    if (patientPicker) {
+                        patientPicker.hidden = true;
+                        contextRequest?.abort();
+                        chartLink.hidden = true;
+                    }
+                    document.getElementById('clinical-kind-links')?.remove();
+                    if (treatmentFields) {
+                        treatmentFields.querySelectorAll('input, select').forEach(control => control.disabled = true);
+                        treatmentFields.querySelector('summary').textContent = 'Tratamiento al iniciar la atención';
+                    }
+                    history.replaceState(null, '', draft.edit);
+                    changed = version !== changeVersion;
+                    saveStatus.textContent = changed ? 'Hay cambios pendientes.' : 'Borrador guardado';
+                    if (changed) scheduleAutosave();
+                } catch {
+                    saveStatus.textContent = 'No se pudo guardar automáticamente. Revisa los campos y pulsa Guardar borrador.';
+                } finally {
+                    saving = false;
+                    if (patientPicker) patientPicker.inert = false;
+                    if (treatmentFields) treatmentFields.inert = false;
+                }
+            }
+
+            form.addEventListener('input', () => {
+                changed = true;
+                changeVersion++;
+                scheduleAutosave();
+            });
             window.addEventListener('beforeunload', event => {
                 if (changed) event.preventDefault();
             });
             form.addEventListener('submit', event => {
-                if (!patientId.value) {
+                if (!patientId.value || saving || staleDraft) {
                     event.preventDefault();
                     return;
                 }
+                clearTimeout(saveTimer);
                 form.elements.schedule_next.value = event.submitter?.hasAttribute('data-schedule-next') ? '1' : '0';
                 changed = false;
             });
@@ -231,7 +311,6 @@
             const create = document.getElementById('clinical-patient-create');
             const errors = document.getElementById('clinical-patient-errors');
             const createButton = create.querySelector('button:not([type="button"])');
-            let creating = false;
             let timer;
             let controller;
             search.addEventListener('input', () => {
@@ -268,7 +347,7 @@
             document.getElementById('close-patient-dialog').onclick = () => dialog.close();
             create.addEventListener('submit', async event => {
                 event.preventDefault();
-                if (creating) return;
+                if (creating || saving || form.elements._method) return;
                 creating = true;
                 errors.textContent = '';
                 createButton.disabled = true;

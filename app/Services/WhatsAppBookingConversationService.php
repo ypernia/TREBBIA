@@ -150,7 +150,10 @@ class WhatsAppBookingConversationService
                     'source_metadata' => ['simulated' => ! $live],
                 ]);
             }
-        } catch (ValidationException) {
+        } catch (ValidationException $exception) {
+            if (! isset($exception->errors()['starts_at'])) {
+                return 'Por ahora no puedo confirmar tu reserva. Contacta al negocio para coordinar tu cita.';
+            }
             $alternatives = $this->booking->alternativeSlots(
                 $business,
                 $service,

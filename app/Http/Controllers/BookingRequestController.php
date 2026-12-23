@@ -30,10 +30,15 @@ class BookingRequestController extends Controller
                 $attributes['decision_notes'] ?? null,
             );
         } catch (ValidationException $exception) {
+            if (! isset($exception->errors()['starts_at'])) {
+                throw $exception;
+            }
             $availableAlternatives = $alternatives->forBookingRequest($bookingRequest->refresh());
 
             return back()
-                ->withErrors(['booking_request' => 'El horario que solicitas ya esta tomado, pero tenemos estos espacios disponibles.'])
+                ->withErrors(['booking_request' => empty($availableAlternatives)
+                    ? 'Ese horario ya no está disponible. Revisa la agenda para elegir otro día.'
+                    : 'El horario que solicitas ya esta tomado, pero tenemos estos espacios disponibles.'])
                 ->with('booking_request_alternatives', $alternatives->labels($availableAlternatives, $bookingRequest->business->timezone))
                 ->with('booking_request_id', $bookingRequest->id);
         }

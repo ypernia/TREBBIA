@@ -173,6 +173,7 @@ class ClinicalRecordController extends Controller
         $patient = $cliente ?? $business->clients()->findOrFail($request->validate(['client_id' => 'required|integer'])['client_id']);
         abort_unless($patient->is_active, 404);
         $payload = $this->payload($request);
+        $draftKey = $request->validate(['draft_key' => 'nullable|uuid'])['draft_key'] ?? null;
         $templateToken = $request->validate(['template_version' => 'nullable|string|max:1000'])['template_version'] ?? null;
         [$schema, $version] = $this->template($payload['kind'], $templateToken);
         $payload['template_schema'] = $schema;
@@ -186,8 +187,11 @@ class ClinicalRecordController extends Controller
             'planned_sessions' => 'nullable|integer|min:1|max:1000',
         ]);
 
-        $chart = DB::transaction(function () use ($business, $patient, $professional, $payload, $choice, $appointment) {
+        [$chart, $record] = DB::transaction(function () use ($business, $patient, $professional, $payload, $choice, $appointment, $draftKey) {
             $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
+            if ($draftKey && $business->clinicalRecords()->where('draft_key', $draftKey)->exists()) {
+                abort(409, 'Ya existe un borrador para este formulario. Ábrelo desde Historia Clínica.');
+            }
             $chart = ClinicalChart::where('business_id', $business->id)->where('client_id', $patient->id)->first();
             if ($chart) {
                 abort_unless($this->access->charts($professional)->whereKey($chart->id)->exists(), 404);
@@ -213,16 +217,17 @@ class ClinicalRecordController extends Controller
                 'business_id' => $business->id, 'client_id' => $patient->id,
                 'author_id' => $professional->user_id, 'professional_id' => $professional->id,
                 'appointment_id' => $appointment?->id, 'clinical_treatment_id' => $treatment?->id,
+                'draft_key' => $draftKey,
             ]);
             $this->access->audit($professional, 'record_created', $chart, $record->id);
             if ($record->finalized_at) {
                 $this->access->audit($professional, 'record_finalized', $chart, $record->id);
             }
 
-            return $chart;
+            return [$chart, $record];
         }, 3);
 
-        return $this->saved($request, $chart);
+        return $this->saved($request, $chart, $record);
     }
 
     public function changeTreatment(Request $request, ClinicalChart $clinicalChart, ClinicalTreatment $treatment)
@@ -273,15 +278,23 @@ class ClinicalRecordController extends Controller
         $chart = $this->access->charts($professional)->findOrFail($clinicalChart->id);
         $payload = $this->payload($request);
 
-        DB::transaction(function () use ($chart, $professional, $clinicalRecord, $payload, $request): void {
+        $revision = $request->validate(['draft_revision' => 'nullable|integer|min:0'])['draft_revision'] ?? null;
+        $record = DB::transaction(function () use ($chart, $professional, $clinicalRecord, $payload, $request, $revision) {
             $record = $this->ownRecord($chart, $professional, $clinicalRecord->id, lock: true);
+            if (($revision !== null && (int) $revision !== $record->draft_revision)
+                || ($revision === null && $record->draft_revision > 0)) {
+                abort(409, 'El borrador cambió. Vuelve a abrirlo desde Historia Clínica antes de guardar.');
+            }
             $payload['kind'] = $record->kind ?? $payload['kind'];
             $payload['template_answers'] = $this->forms->answers($record->template_schema ?? [], $request->input('answers') ?? [], $payload['status'] === 'final');
+            $payload['draft_revision'] = $record->draft_revision + 1;
             $record->update($payload);
             $this->access->audit($professional, $record->finalized_at ? 'record_finalized' : 'draft_updated', $chart, $record->id);
+
+            return $record;
         });
 
-        return $this->saved($request, $chart);
+        return $this->saved($request, $chart, $record);
     }
 
     public function addendum(Request $request, ClinicalChart $clinicalChart, ClinicalRecord $clinicalRecord)
@@ -392,8 +405,16 @@ class ClinicalRecordController extends Controller
             ->header('Cache-Control', 'no-store');
     }
 
-    private function saved(Request $request, ClinicalChart $chart)
+    private function saved(Request $request, ClinicalChart $chart, ClinicalRecord $record)
     {
+        if ($request->expectsJson() && $record->status === ClinicalRecord::STATUS_DRAFT) {
+            return response()->json([
+                'action' => route('clinical-records.draft.update', [$chart, $record]),
+                'edit' => route('clinical-records.edit', [$chart, $record]),
+                'revision' => $record->draft_revision ?? 0,
+                'chart' => $chart->identifier(),
+            ])->header('Cache-Control', 'no-store');
+        }
         if ($request->input('status') === 'final' && $request->boolean('schedule_next') && $chart->client && ! $chart->client->trashed()) {
             return redirect()->route('agenda.create', ['client_id' => $chart->client_id])->with('status', 'Atención finalizada.');
         }

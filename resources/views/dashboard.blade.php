@@ -211,6 +211,9 @@
                 </div>
             @endif
 
+            @if ($errors->has('plan'))
+                <p role="alert">{{ $errors->first('plan') }} <a class="font-bold underline" href="{{ route('membership.index') }}">Ver membresía</a></p>
+            @endif
             @if ($errors->has('booking_request'))
                 <div class="rounded-md border border-[#f0c9c4] bg-[#fff4f2] px-4 py-3 text-sm font-semibold text-[#8a3027]">
                     {{ $errors->first('booking_request') }}

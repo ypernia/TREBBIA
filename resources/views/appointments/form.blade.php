@@ -24,6 +24,9 @@
 
     <div class="trebbia-card max-w-4xl p-6">
         @include('partials.errors')
+        @if ($errors->has('plan'))
+            <a class="mt-2 inline-block font-bold underline" href="{{ route('membership.index') }}">Ver membresía</a>
+        @endif
 
         @if ($clients->isEmpty() || $professionals->isEmpty() || $services->isEmpty())
             <div class="rounded-md border border-[#f0dfb8] bg-[#fff9eb] px-4 py-3 text-sm text-[#765214]">

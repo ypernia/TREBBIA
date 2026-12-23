@@ -11,7 +11,6 @@ use App\Services\AlternativeSlotFinder;
 use App\Services\BookingEngine;
 use App\Support\BookingTime;
 use App\Support\TimeInput;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,7 +30,10 @@ class AppointmentController extends Controller
     public function index(Request $request): View
     {
         $business = app('activeBusiness');
-        $date = CarbonImmutable::parse($request->input('date', BookingTime::now($business->timezone)->toDateString()), $business->timezone);
+        $date = BookingTime::filterDate($request->query('date'), BookingTime::now($business->timezone)->startOfDay());
+        if ($request->query('date') !== null && $request->query('date') !== $date->toDateString()) {
+            session()->now('date_filter_warning', 'La fecha de Agenda no es válida. Selecciona otra fecha.');
+        }
         $view = $request->input('view') === 'week' ? 'week' : 'day';
         $filters = [
             'professional_id' => $request->integer('professional_id') ?: null,
@@ -224,6 +226,7 @@ class AppointmentController extends Controller
             'notes' => ['nullable', 'string', 'max:1200'],
         ], [
             'starts_at.required' => 'Indica la hora inicial de la cita.',
+            'date.date_format' => 'Selecciona una fecha válida para la cita.',
             'starts_at.date_format' => 'La hora inicial debe ser valida, por ejemplo 09:00.',
         ], [
             'starts_at' => 'hora inicial',

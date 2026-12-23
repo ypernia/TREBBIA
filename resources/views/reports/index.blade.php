@@ -5,6 +5,9 @@
 @section('page-title', 'Reportes')
 
 @section('content')
+    @if (session('date_filter_warning'))
+        <p role="status" class="mb-4 text-sm">{{ session('date_filter_warning') }}</p>
+    @endif
     @php
         $money = fn (int $cents): string => '$'.number_format($cents / 100, 0, ',', '.');
         $maxStatus = max(1, collect($appointmentsByStatus)->max('count'));

@@ -43,7 +43,7 @@
 
         @if ($errors->any())
             <div class="mb-5 rounded-md border border-[#f0c9c4] bg-[#fff4f2] px-4 py-3 text-sm font-semibold text-[#8a3027]">
-                {{ $errors->first('starts_at') ?: 'Revisa la informacion de tu reserva.' }}
+                {{ $errors->first('booking') ?: $errors->first() }}
                 @if (! empty($bookingAlternatives))
                     <div class="mt-3 text-[#53615d]">
                         <p class="font-bold text-[#18211f]">Opciones disponibles:</p>
@@ -85,7 +85,7 @@
                     </div>
                 </form>
 
-                <p id="booking-search-status" class="mt-3 text-sm text-[#53615d]" role="status"></p>
+                <p id="booking-search-status" class="mt-3 text-sm text-[#53615d]" role="status">{{ $invalidDate ? 'La fecha no es válida. Elige una fecha y busca los horarios.' : '' }}</p>
                 <form id="booking-confirmation-form" method="POST" action="{{ route('public-booking.store', $business->slug) }}" class="mt-6 grid gap-4">
                     @csrf
                     <input type="hidden" name="service_id" value="{{ $selectedService?->id }}">

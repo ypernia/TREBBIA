@@ -9,6 +9,16 @@ use Illuminate\Validation\ValidationException;
 
 final class BookingTime
 {
+    public static function filterDate(mixed $value, CarbonImmutable $default): CarbonImmutable
+    {
+        if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
+            return $default;
+        }
+        [$year, $month, $day] = array_map('intval', explode('-', $value));
+
+        return checkdate($month, $day, $year) ? $default->setDate($year, $month, $day) : $default;
+    }
+
     // Agenda DATETIME fields store the business wall clock, without an offset.
     public static function fromStorage(string $value, string $zone): CarbonImmutable
     {

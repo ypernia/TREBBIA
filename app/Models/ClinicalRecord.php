@@ -36,6 +36,8 @@ class ClinicalRecord extends Model
         'recommendations',
         'next_steps',
         'status',
+        'draft_revision',
+        'draft_key',
     ];
 
     protected function casts(): array
@@ -43,6 +45,7 @@ class ClinicalRecord extends Model
         return [
             'record_date' => 'date',
             'pain_scale' => 'integer',
+            'draft_revision' => 'integer',
             'finalized_at' => 'immutable_datetime',
             'template_schema' => 'array',
             'template_answers' => 'array',

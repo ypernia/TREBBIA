@@ -5,6 +5,9 @@
 @section('page-title', 'Agenda')
 
 @section('content')
+    @if (session('date_filter_warning'))
+        <p role="status" class="mb-4 text-sm">{{ session('date_filter_warning') }}</p>
+    @endif
     @php
         $statusStyles = [
             'scheduled' => 'bg-[#eef2ff] text-[#39447a]',

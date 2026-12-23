@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Appointment;
-use Carbon\CarbonImmutable;
+use App\Support\BookingTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
@@ -13,8 +13,13 @@ class ReportController extends Controller
     public function __invoke(Request $request): View
     {
         $business = app('activeBusiness');
-        $startDate = CarbonImmutable::parse($request->input('start_date', now($business->timezone)->startOfMonth()->toDateString()), $business->timezone)->startOfDay();
-        $endDate = CarbonImmutable::parse($request->input('end_date', now($business->timezone)->endOfMonth()->toDateString()), $business->timezone)->endOfDay();
+        $today = BookingTime::now($business->timezone);
+        $startDate = BookingTime::filterDate($request->query('start_date'), $today->startOfMonth())->startOfDay();
+        $endDate = BookingTime::filterDate($request->query('end_date'), $today->endOfMonth())->endOfDay();
+        if (($request->query('start_date') !== null && $request->query('start_date') !== $startDate->toDateString())
+            || ($request->query('end_date') !== null && $request->query('end_date') !== $endDate->toDateString())) {
+            session()->now('date_filter_warning', 'Una fecha del reporte no es válida. Revisa el rango seleccionado.');
+        }
 
         if ($endDate->lessThan($startDate)) {
             [$startDate, $endDate] = [$endDate->startOfDay(), $startDate->endOfDay()];

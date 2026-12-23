@@ -39,7 +39,8 @@ class PublicBookingController extends Controller
         $selectedService = $this->booking->service($business, $request->integer('service_id') ?: null);
         $professionals = $this->booking->professionalsForService($business, $selectedService);
         $selectedProfessional = $professionals->firstWhere('id', $request->integer('professional_id'));
-        $date = CarbonImmutable::parse($request->input('date', now($business->timezone)->addDay()->toDateString()), $business->timezone);
+        $date = BookingTime::filterDate($request->query('date'), BookingTime::now($business->timezone)->addDay()->startOfDay());
+        $invalidDate = $request->query('date') !== null && $request->query('date') !== $date->toDateString();
 
         return view('public-booking.show', [
             'business' => $business,
@@ -50,7 +51,8 @@ class PublicBookingController extends Controller
             'professionalOptionsByService' => $this->booking->professionalOptionsByService($business, $services),
             'selectedProfessional' => $selectedProfessional,
             'date' => $date,
-            'availableSlots' => $selectedService && $selectedProfessional
+            'invalidDate' => $invalidDate,
+            'availableSlots' => ! $invalidDate && $selectedService && $selectedProfessional
                 ? $this->booking->availableSlots($business, $selectedService, $selectedProfessional->id, $date)
                 : collect(),
             'bookingAlternatives' => session('booking_alternatives', []),
@@ -71,6 +73,8 @@ class PublicBookingController extends Controller
             'client_phone' => ['nullable', 'string', 'max:60'],
             'notes' => ['nullable', 'string', 'max:800'],
         ], [
+            'date.required' => 'Selecciona la fecha de tu cita.',
+            'date.date_format' => 'Selecciona una fecha válida para tu cita.',
             'starts_at.required' => 'Selecciona un horario disponible.',
             'starts_at.date_format' => 'El horario seleccionado debe ser valido, por ejemplo 09:00.',
             'client_name.required' => 'Indica tu nombre para reservar.',
@@ -131,15 +135,22 @@ class PublicBookingController extends Controller
             ]);
 
             $this->notifier->notify($business, $appointment, false);
-        } catch (ValidationException) {
-            $alternatives = $this->booking->alternativeSlots(
+        } catch (ValidationException $exception) {
+            $errors = $exception->errors();
+            $alternatives = isset($errors['starts_at']) ? $this->booking->alternativeSlots(
                 $business,
                 $service,
                 (int) $attributes['professional_id'],
                 CarbonImmutable::parse($attributes['date'], $business->timezone),
                 null,
                 $attributes['starts_at'],
-            )->map->format('H:i')->all();
+            )->map->format('H:i')->all() : [];
+            $message = match (true) {
+                isset($errors['plan']) => 'Por ahora no podemos confirmar tu reserva en línea. Contacta al negocio para coordinar tu cita.',
+                ! empty($alternatives) => 'Ese horario ya no está disponible. Elige una de las opciones disponibles.',
+                isset($errors['starts_at']) => 'Ese horario ya no está disponible. Busca horarios en otra fecha.',
+                default => 'No pudimos confirmar tu reserva. Revisa los datos o contacta al negocio.',
+            };
 
             return redirect()
                 ->route('public-booking.show', [
@@ -149,7 +160,7 @@ class PublicBookingController extends Controller
                     'date' => $attributes['date'],
                 ])
                 ->withInput()
-                ->withErrors(['starts_at' => 'Ese horario acaba de ser reservado. Encontramos otras opciones disponibles.'])
+                ->withErrors([isset($errors['starts_at']) ? 'starts_at' : 'booking' => $message])
                 ->with('booking_alternatives', $alternatives);
         }
 
@@ -215,11 +226,12 @@ class PublicBookingController extends Controller
 
                 return $appointment;
             });
-        } catch (ValidationException) {
+        } catch (ValidationException $exception) {
+            $conflict = isset($exception->errors()['starts_at']);
             return view('public-booking.proposal-response', [
                 'business' => $business,
-                'title' => 'Ese horario ya no esta disponible',
-                'message' => 'Alguien tomo ese espacio antes de tu confirmacion. Por favor crea una nueva reserva para ver horarios disponibles.',
+                'title' => $conflict ? 'Ese horario ya no está disponible' : 'No pudimos confirmar la cita',
+                'message' => $conflict ? 'Crea una nueva reserva para ver horarios disponibles.' : 'Contacta al negocio para coordinar tu cita.',
                 'tone' => 'warning',
             ]);
         }
