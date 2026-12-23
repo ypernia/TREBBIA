@@ -90,6 +90,7 @@ class BookingRequestController extends Controller
             throw ValidationException::withMessages(['booking_request' => 'Esta solicitud ya fue gestionada.']);
         }
 
+        \App\Support\WorkCalendarAccess::authorizeProfessional($business, (int) $attributes['professional_id']);
         $startsAt = BookingTime::local($attributes['date'], $attributes['starts_at'], $business->timezone);
         $errors = $booking->validateSlot(
             $business,
@@ -138,5 +139,6 @@ class BookingRequestController extends Controller
     private function authorizeTenant(BookingRequest $bookingRequest): void
     {
         abort_unless($bookingRequest->business_id === app('activeBusiness')->id, 404);
+        \App\Support\WorkCalendarAccess::authorizeProfessional(app('activeBusiness'), $bookingRequest->professional_id);
     }
 }

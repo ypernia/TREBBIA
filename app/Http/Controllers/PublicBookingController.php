@@ -202,6 +202,7 @@ class PublicBookingController extends Controller
         $this->authorizePublicProposal($business, $bookingRequest);
         try {
             $appointment = DB::transaction(function () use ($business, $bookingRequest): ?Appointment {
+                $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
                 $bookingRequest = $this->lockPendingProposal($business, $bookingRequest);
                 if (! $bookingRequest) {
                     return null;

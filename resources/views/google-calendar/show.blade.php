@@ -2,9 +2,10 @@
 
 @section('title', 'Mi calendario | TREBBIA')
 @section('eyebrow', $business->name)
-@section('page-title', 'Mi calendario')
+@section('page-title', 'Calendarios externos')
 
 @section('content')
+    <a class="trebbia-button trebbia-button-secondary mb-4" href="{{ route('work-calendar.index') }}">Volver a Mi calendario</a>
     <section class="trebbia-card max-w-2xl space-y-4 p-5 sm:p-6">
         @include('partials.errors')
         <h2 class="text-xl font-bold">Google Calendar</h2>

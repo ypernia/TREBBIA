@@ -126,6 +126,11 @@ class Business extends Model
         return $this->hasMany(BlockedTime::class);
     }
 
+    public function workBreaks()
+    {
+        return $this->hasMany(WorkBreak::class);
+    }
+
     public function notificationTemplates()
     {
         return $this->hasMany(NotificationTemplate::class);

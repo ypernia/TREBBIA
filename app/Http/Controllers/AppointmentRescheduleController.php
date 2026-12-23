@@ -102,5 +102,6 @@ class AppointmentRescheduleController extends Controller
     private function authorizeTenant(Appointment $appointment): void
     {
         abort_unless($appointment->business_id === app('activeBusiness')->id, 404);
+        \App\Support\WorkCalendarAccess::authorizeProfessional(app('activeBusiness'), $appointment->professional_id);
     }
 }

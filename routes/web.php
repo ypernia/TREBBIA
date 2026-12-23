@@ -99,6 +99,17 @@ Route::middleware('auth')->group(function () {
     Route::post('/empresa/nueva', [BusinessSetupController::class, 'store'])->name('business.store');
 
     Route::middleware(['business', 'subscription'])->group(function () {
+        Route::get('/mi-jornada', \App\Http\Controllers\WorkCalendarController::class)->name('work-calendar.index');
+        Route::get('/disponibilidad', [\App\Http\Controllers\WorkBreakController::class, 'index'])->name('work-breaks.index');
+        Route::put('/disponibilidad/profesionales/{professional}', [\App\Http\Controllers\WorkBreakController::class, 'schedule'])->name('work-breaks.schedule');
+        Route::post('/disponibilidad/descansos', [\App\Http\Controllers\WorkBreakController::class, 'save'])->name('work-breaks.store');
+        Route::put('/disponibilidad/descansos/{workBreak}', [\App\Http\Controllers\WorkBreakController::class, 'save'])->name('work-breaks.update');
+        Route::delete('/disponibilidad/descansos/{workBreak}', [\App\Http\Controllers\WorkBreakController::class, 'destroy'])->name('work-breaks.destroy');
+        Route::get('/mi-jornada', \App\Http\Controllers\WorkCalendarController::class)->name('work-calendar.index');
+        Route::get('/disponibilidad', [\App\Http\Controllers\WorkBreakController::class, 'index'])->name('work-breaks.index');
+        Route::post('/disponibilidad/descansos', [\App\Http\Controllers\WorkBreakController::class, 'save'])->name('work-breaks.store');
+        Route::put('/disponibilidad/descansos/{workBreak}', [\App\Http\Controllers\WorkBreakController::class, 'save'])->name('work-breaks.update');
+        Route::delete('/disponibilidad/descansos/{workBreak}', [\App\Http\Controllers\WorkBreakController::class, 'destroy'])->name('work-breaks.destroy');
         Route::prefix('mi-calendario')->name('google-calendar.')->controller(\App\Http\Controllers\GoogleCalendarController::class)->group(function () {
             Route::get('/', 'show')->name('show');
             Route::post('/conectar', 'connect')->name('connect');

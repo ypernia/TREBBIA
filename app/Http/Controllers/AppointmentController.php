@@ -40,6 +40,9 @@ class AppointmentController extends Controller
             'service_id' => $request->integer('service_id') ?: null,
             'status' => $request->input('status'),
         ];
+        if ($business->pivot?->role === \App\Models\BusinessUser::ROLE_PROFESSIONAL) {
+            $filters['professional_id'] = \App\Support\WorkCalendarAccess::profiles($business, $request->user())->value('id') ?? -1;
+        }
         $weekStart = $date->startOfWeek();
         $weekEnd = $date->endOfWeek();
 
@@ -67,6 +70,7 @@ class AppointmentController extends Controller
         $pendingAppointments = $appointments->where('status', Appointment::STATUS_SCHEDULED)->count();
         $contactFollowUpAppointments = $business->appointments()
             ->with(['client', 'professional', 'service'])
+            ->when($business->pivot?->role === \App\Models\BusinessUser::ROLE_PROFESSIONAL, fn ($query) => $query->where('professional_id', $filters['professional_id']))
             ->where('starts_at', '>=', now($business->timezone)->subDay())
             ->where(function (Builder $query): void {
                 $query
@@ -84,6 +88,9 @@ class AppointmentController extends Controller
         $attentionCount = $pendingBookingRequests->count() + $pendingAppointments + $contactFollowUpAppointments->count();
         $upcomingBlockedTimes = $business->blockedTimes()
             ->with(['professional', 'resource'])
+            ->when($business->pivot?->role === \App\Models\BusinessUser::ROLE_PROFESSIONAL, fn ($query) => $query->where(fn ($scope) => $scope
+                ->where('professional_id', $filters['professional_id'])
+                ->orWhere(fn ($general) => $general->whereNull('professional_id')->whereNull('resource_id'))))
             ->where('ends_at', '>=', now($business->timezone))
             ->orderBy('starts_at')
             ->take(6)
@@ -238,6 +245,7 @@ class AppointmentController extends Controller
         ]);
 
         $service = Service::where('business_id', $business->id)->findOrFail($attributes['service_id']);
+        \App\Support\WorkCalendarAccess::authorizeProfessional($business, (int) $attributes['professional_id']);
         $startsAt = BookingTime::local($attributes['date'], TimeInput::normalize($attributes['starts_at']), $business->timezone);
         $endsAt = BookingTime::finish($startsAt, $service->duration_minutes);
 
@@ -251,7 +259,7 @@ class AppointmentController extends Controller
             $appointment?->id,
         );
 
-        if ($errors !== []) {
+        if ($errors !== [] && (! $appointment || in_array($attributes['status'], ['scheduled', 'confirmed'], true))) {
             validator([], [])->after(function (Validator $validator) use ($errors): void {
                 foreach ($errors as $error) {
                     $validator->errors()->add('starts_at', $error);
@@ -275,6 +283,7 @@ class AppointmentController extends Controller
     private function authorizeTenant(Appointment $appointment): void
     {
         abort_unless($appointment->business_id === app('activeBusiness')->id, 404);
+        \App\Support\WorkCalendarAccess::authorizeProfessional(app('activeBusiness'), $appointment->professional_id);
     }
 
     private function applyFilters(Builder $query, array $filters): void

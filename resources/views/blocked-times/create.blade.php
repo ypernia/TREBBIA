@@ -98,12 +98,12 @@
 
                 <div>
                     <label class="trebbia-label" for="starts_at">Desde</label>
-                    <input class="trebbia-input" id="starts_at" name="starts_at" type="time" value="{{ $attributes['starts_at'] }}" required>
+                    <input class="trebbia-input" id="starts_at" name="starts_at" type="time" value="{{ $attributes['starts_at'] ?? '' }}">
                 </div>
 
                 <div>
                     <label class="trebbia-label" for="ends_at">Hasta</label>
-                    <input class="trebbia-input" id="ends_at" name="ends_at" type="time" value="{{ $attributes['ends_at'] }}" required>
+                    <input class="trebbia-input" id="ends_at" name="ends_at" type="time" value="{{ $attributes['ends_at'] ?? '' }}">
                 </div>
 
                 <div class="md:col-span-2">
@@ -113,6 +113,10 @@
                             <option value="{{ $reason }}" @selected(($attributes['reason'] ?? '') === $reason)>{{ $reason }}</option>
                         @endforeach
                     </select>
+                    <label>Motivo personalizado al elegir Otro
+                        <input class="trebbia-input" name="custom_reason" maxlength="160" value="{{ old('custom_reason') }}">
+                    </label>
+                    <label><input type="checkbox" name="all_day" value="1" @checked($attributes['all_day'] ?? false)> Día completo</label>
                 </div>
 
                 <div class="flex flex-col gap-3 sm:flex-row md:col-span-2">
@@ -162,8 +166,8 @@
 
             <form method="POST" action="{{ route('blocked-times.store') }}" class="border-t border-[#e7ebe7] p-5">
                 @csrf
-                @foreach (['scope', 'professional_id', 'resource_id', 'mode', 'date', 'date_from', 'date_to', 'starts_at', 'ends_at', 'reason'] as $field)
-                    <input type="hidden" name="{{ $field }}" value="{{ $attributes[$field] ?? '' }}">
+                @foreach (['scope', 'professional_id', 'resource_id', 'mode', 'date', 'date_from', 'date_to', 'starts_at', 'ends_at', 'reason', 'all_day'] as $field)
+                    <input type="hidden" name="{{ $field }}" value="{{ $field === 'all_day' ? (int) ($attributes[$field] ?? false) : ($attributes[$field] ?? '') }}">
                 @endforeach
                 @foreach ($attributes['weekdays'] ?? [] as $weekday)
                     <input type="hidden" name="weekdays[]" value="{{ $weekday }}">

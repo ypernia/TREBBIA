@@ -43,6 +43,8 @@ class Appointment extends Model
         'resource_id',
         'starts_at',
         'ends_at',
+        'occupied_from',
+        'occupied_until',
         'status',
         'source_channel',
         'source_reference',

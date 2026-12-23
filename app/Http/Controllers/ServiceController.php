@@ -145,6 +145,8 @@ class ServiceController extends Controller
                 Rule::unique('services')->where('business_id', app('activeBusiness')->id)->ignore($request->route('servicio')),
             ],
             'duration_minutes' => ['required', 'integer', 'min:10', 'max:720'],
+            'preparation_before' => ['nullable', 'integer', 'between:0,180'],
+            'preparation_after' => ['nullable', 'integer', 'between:0,180'],
             'price_type' => ['required', Rule::in(array_keys(Service::priceTypeLabels()))],
             'price' => ['nullable', 'required_unless:price_type,'.Service::PRICE_TO_DEFINE, 'numeric', 'min:0'],
             'price_max' => ['nullable', 'required_if:price_type,'.Service::PRICE_RANGE, 'numeric', 'min:0', 'gte:price'],
@@ -166,6 +168,8 @@ class ServiceController extends Controller
             'service' => [
                 'name' => $attributes['name'],
                 'duration_minutes' => $attributes['duration_minutes'],
+                'preparation_before' => $attributes['preparation_before'] ?? $request->route('servicio')?->preparation_before ?? 0,
+                'preparation_after' => $attributes['preparation_after'] ?? $request->route('servicio')?->preparation_after ?? 0,
                 'price_type' => $attributes['price_type'],
                 'price_cents' => $attributes['price_type'] === Service::PRICE_TO_DEFINE
                     ? 0

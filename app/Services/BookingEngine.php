@@ -83,7 +83,7 @@ class BookingEngine
         $date = BookingTime::fromStorage($date->toDateString(), $business->timezone);
         $settings = $business->settings()->firstOrCreate([]);
         $interval = $settings->slot_interval_minutes ?: 30;
-        $schedule = $business->schedules()->where('weekday', $date->dayOfWeekIso)->first();
+        $schedule = $business->schedules()->whereNull('branch_id')->where('weekday', $date->dayOfWeekIso)->first();
 
         if ($schedule && ($schedule->is_closed || ! $schedule->opens_at || ! $schedule->closes_at)) {
             return collect();
@@ -147,6 +147,7 @@ class BookingEngine
         }
 
         return DB::transaction(function () use ($business, $attributes): Appointment {
+            $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
             $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
             $startsAt = $attributes['starts_at'] instanceof DateTimeInterface
                 ? BookingTime::fromInstant($attributes['starts_at'], $business->timezone)
@@ -183,7 +184,8 @@ class BookingEngine
                 $business->branches()->where('is_active', true)->findOrFail($branchId);
             }
 
-            $this->lockBookingScopes($business, $startsAt, $endsAt, $professionalId, $resourceId);
+            [$occupiedFrom, $occupiedUntil] = $this->availability->occupied($service, $startsAt, $endsAt);
+            $this->lockBookingScopes($business, $occupiedFrom, $occupiedUntil, $professionalId, $resourceId);
 
             $errors = $this->availability->validate($business, $service, $startsAt, $endsAt, $professionalId, $resourceId);
 
@@ -197,6 +199,8 @@ class BookingEngine
             }
 
             $appointment = $business->appointments()->create([
+                'occupied_from' => $occupiedFrom->format('Y-m-d H:i:s'),
+                'occupied_until' => $occupiedUntil->format('Y-m-d H:i:s'),
                 'branch_id' => $branchId ?: $business->branches()->where('is_main', true)->value('id'),
                 'client_id' => $clientId,
                 'service_id' => $service->id,
@@ -297,6 +301,7 @@ class BookingEngine
     public function approveBookingRequest(BookingRequest $bookingRequest, ?int $userId, ?string $notes = null): Appointment
     {
         return DB::transaction(function () use ($bookingRequest, $userId, $notes): Appointment {
+            Business::whereKey($bookingRequest->business_id)->lockForUpdate()->firstOrFail();
             $lockedRequest = BookingRequest::query()
                 ->with(['business', 'service'])
                 ->whereKey($bookingRequest->id)
@@ -367,6 +372,7 @@ class BookingEngine
     public function updateAppointment(Appointment $appointment, array $attributes): Appointment
     {
         return DB::transaction(function () use ($appointment, $attributes): Appointment {
+            Business::whereKey($appointment->business_id)->lockForUpdate()->firstOrFail();
             $lockedAppointment = Appointment::query()
                 ->with(['business', 'service'])
                 ->whereKey($appointment->id)
@@ -398,7 +404,8 @@ class BookingEngine
             }
 
             if (in_array($status, [Appointment::STATUS_SCHEDULED, Appointment::STATUS_CONFIRMED], true)) {
-                $this->lockBookingScopes($business, $startsAt, $endsAt, $professionalId, $resourceId);
+                [$occupiedFrom, $occupiedUntil] = $this->availability->occupied($service, $startsAt, $endsAt);
+                $this->lockBookingScopes($business, $occupiedFrom, $occupiedUntil, $professionalId, $resourceId);
 
                 $errors = $this->availability->validate(
                     $business,
@@ -417,6 +424,8 @@ class BookingEngine
 
             $wasCancelled = $lockedAppointment->status === Appointment::STATUS_CANCELLED;
             $lockedAppointment->fill([
+                'occupied_from' => isset($occupiedFrom) ? $occupiedFrom->format('Y-m-d H:i:s') : $lockedAppointment->occupied_from,
+                'occupied_until' => isset($occupiedUntil) ? $occupiedUntil->format('Y-m-d H:i:s') : $lockedAppointment->occupied_until,
                 'branch_id' => $attributes['branch_id'] ?? $lockedAppointment->branch_id,
                 'client_id' => $attributes['client_id'] ?? $lockedAppointment->client_id,
                 'service_id' => $service->id,

@@ -17,7 +17,10 @@
             ->where('user_id', auth()->id())->where('is_active', true)->count() === 1;
         $nav = [
             ['label' => 'Inicio', 'icon' => 'home', 'href' => route('dashboard'), 'active' => request()->routeIs('dashboard')],
-            ...($hasCalendarProfile ? [['label' => 'Mi calendario', 'icon' => 'calendar', 'href' => route('google-calendar.show'), 'active' => request()->routeIs('google-calendar.*')]] : []),
+            ...(($hasCalendarProfile || ($navigationBusiness && \App\Support\WorkCalendarAccess::manages($navigationBusiness))) ? [
+                ['label' => 'Mi calendario', 'icon' => 'calendar', 'href' => route('work-calendar.index'), 'active' => request()->routeIs('work-calendar.*')],
+                ['label' => 'Disponibilidad', 'icon' => 'calendar', 'href' => route('work-breaks.index'), 'active' => request()->routeIs('work-breaks.*')],
+            ] : []),
             ...collect(config('trebbia.modules'))
                 ->filter(function ($item, $key) use ($navigationBusiness) {
                     $available = \App\Support\ModuleAvailability::isAvailable($key, $navigationBusiness);

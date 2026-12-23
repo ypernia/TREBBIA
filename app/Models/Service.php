@@ -20,6 +20,8 @@ class Service extends Model
         'name',
         'description',
         'duration_minutes',
+        'preparation_before',
+        'preparation_after',
         'price_type',
         'price_cents',
         'price_max_cents',

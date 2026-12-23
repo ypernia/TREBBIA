@@ -23,6 +23,11 @@
                 <label class="trebbia-label" for="duration_minutes">Duracion en minutos</label>
                 <input class="trebbia-input" id="duration_minutes" type="number" min="10" name="duration_minutes" value="{{ old('duration_minutes', $service->duration_minutes ?? 60) }}" required>
             </div>
+            @foreach (['preparation_before' => 'Preparación antes', 'preparation_after' => 'Preparación después'] as $field => $label)
+                <label class="block">{{ $label }} (minutos)
+                    <input class="trebbia-input" name="{{ $field }}" type="number" min="0" max="180" value="{{ old($field, $service->$field ?? 0) }}">
+                </label>
+            @endforeach
             <div>
                 <label class="trebbia-label" for="price_type">Tipo de precio</label>
                 <select class="trebbia-input" id="price_type" name="price_type" required>

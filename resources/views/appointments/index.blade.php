@@ -97,7 +97,7 @@
             <button class="trebbia-button trebbia-button-secondary">Filtrar</button>
         </form>
         <div class="flex flex-col gap-2 sm:flex-row">
-            <a class="trebbia-button trebbia-button-secondary" href="{{ route('blocked-times.create', ['date' => $date->format('Y-m-d')]) }}">Bloquear tiempo</a>
+            <a class="trebbia-button trebbia-button-secondary" href="{{ route('blocked-times.create', ['date' => $date->format('Y-m-d')]) }}">Bloquear horario</a>
             <a class="trebbia-button" href="{{ route('agenda.create', ['date' => $date->format('Y-m-d')]) }}">Nueva cita</a>
         </div>
     </div>

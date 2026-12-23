@@ -4149,6 +4149,72 @@ class TrebbiaFlowTest extends TestCase
         $this->assertDatabaseCount('google_calendar_events', 0);
     }
 
+    public function test_weekly_breaks_and_preparation_share_the_booking_engine(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00:00', 'UTC'));
+        [$user, $business] = $this->tenantUser();
+        $professional = $business->professionals()->create(['name' => 'Profesional', 'is_active' => true, 'user_id' => $user->id]);
+        $service = $business->services()->create(['name' => 'Consulta', 'duration_minutes' => 60, 'is_active' => true]);
+        $this->openWeekday($business, 1);
+        $date = CarbonImmutable::parse('2026-12-28', $business->timezone);
+        $booking = app(\App\Services\BookingEngine::class);
+        $this->withSession(['business_id' => $business->id]);
+        $this->get(route('work-breaks.index'))->assertOk()->assertSee('Agregar descanso semanal');
+        $this->post(route('work-breaks.store'), [
+            'professional_id' => $professional->id, 'weekdays' => [1], 'starts_at' => '12:00',
+            'ends_at' => '14:00', 'label' => 'Almuerzo privado', 'is_active' => 1,
+        ])->assertRedirect(route('work-breaks.index'));
+        $slots = fn () => $booking->availableSlots($business, $service, $professional->id, $date)->map->format('H:i')->all();
+        $this->assertContains('11:00', $slots());
+        $this->assertNotContains('11:30', $slots());
+        $this->assertContains('14:00', $slots());
+        $service->update(['preparation_after' => 10]);
+        $this->assertNotContains('11:00', $slots());
+        $appointment = $booking->createAppointment($business, [
+            'service_id' => $service->id, 'professional_id' => $professional->id,
+            'starts_at' => $date->setTime(9, 0), 'status' => 'confirmed',
+        ]);
+        $this->assertSame('10:00', $appointment->localEnd($business->timezone)->format('H:i'));
+        $this->assertSame('2026-12-28 10:10:00', $appointment->occupied_until);
+        $this->assertNotContains('10:00', $slots());
+        $this->get(route('work-calendar.index', ['date' => '2026-12-28', 'service_id' => $service->id]))
+            ->assertOk()->assertSee('Almuerzo privado')->assertSee('Confirmada')->assertSee('14:00');
+        $conflict = [
+            'professional_id' => $professional->id, 'weekdays' => [1], 'starts_at' => '09:30',
+            'ends_at' => '10:10', 'label' => 'Descanso', 'is_active' => 1,
+        ];
+        $this->post(route('work-breaks.store'), $conflict)->assertSessionHas('work_break_preview');
+        $this->assertDatabaseCount('work_breaks', 1);
+        $stamp = session('work_break_preview.stamp');
+        $this->get(route('work-breaks.index'))->assertOk()->assertSee('Confirmar y conservar las citas');
+        $this->post(route('work-breaks.store'), array_replace($conflict, [
+            'professional_id' => (string) $professional->id, 'weekdays' => ['1'], 'is_active' => '1', 'confirm' => $stamp,
+        ]))->assertRedirect(route('work-breaks.index'));
+        $this->assertDatabaseCount('work_breaks', 2);
+        $this->assertDatabaseHas('appointments', ['id' => $appointment->id, 'status' => 'confirmed']);
+    }
+
+    public function test_professional_calendar_disallows_editing_another_professionals_schedule(): void
+    {
+        [, $business] = $this->tenantUser();
+        $user = User::factory()->create();
+        $business->businessUsers()->create(['user_id' => $user->id, 'role' => 'professional', 'is_active' => true]);
+        $own = $business->professionals()->create(['name' => 'Perfil propio', 'user_id' => $user->id, 'is_active' => true]);
+        $other = $business->professionals()->create(['name' => 'Otro profesional', 'is_active' => true]);
+        $schedule = array_fill(1, 7, ['mode' => 'inherit']);
+        $schedule[1] = ['mode' => 'open', 'starts_at' => '09:00', 'ends_at' => '17:00'];
+        $this->actingAs($user)->withSession(['business_id' => $business->id]);
+        $this->put(route('work-breaks.schedule', $own), ['schedule' => $schedule])->assertRedirect(route('work-breaks.index'));
+        $this->assertDatabaseHas('professional_schedules', ['professional_id' => $own->id, 'weekday' => 1, 'starts_at' => '09:00']);
+        $this->put(route('work-breaks.schedule', $other), ['schedule' => $schedule])->assertNotFound();
+        $payload = ['scope' => 'professional', 'professional_id' => $own->id, 'mode' => 'single', 'date' => '2026-12-28',
+            'all_day' => 1, 'reason' => 'Vacaciones', 'confirm_impact' => 1];
+        $this->post(route('blocked-times.store'), array_replace($payload, ['professional_id' => $other->id]))->assertForbidden();
+        $this->post(route('blocked-times.store'), $payload)->assertRedirect();
+        $this->assertDatabaseHas('blocked_times', ['professional_id' => $own->id, 'starts_at' => '2026-12-28 00:00:00',
+            'ends_at' => '2026-12-29 00:00:00']);
+    }
+
     private function tenantUser(string $businessName = 'Clinica Demo', string $email = 'owner@example.com'): array
     {
         $user = User::factory()->create(['email' => $email]);

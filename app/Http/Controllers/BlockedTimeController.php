@@ -12,6 +12,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use App\Support\WorkCalendarAccess;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -26,15 +28,16 @@ class BlockedTimeController extends Controller
 
         return view('blocked-times.create', [
             'business' => $business,
-            'professionals' => $business->professionals()->where('is_active', true)->orderBy('name')->get(),
+            'professionals' => $this->restricted() ? WorkCalendarAccess::profiles($business, $request->user())->orderBy('name')->get()
+                : $business->professionals()->where('is_active', true)->orderBy('name')->get(),
             'resources' => $business->resources()->where('is_active', true)->orderBy('name')->get(),
             'scopeOptions' => $this->scopeOptions(),
             'reasonOptions' => $this->reasonOptions(),
             'preview' => $preview,
             'impact' => $impact,
             'attributes' => $attributes ?? [
-                'scope' => $request->input('scope', 'business'),
-                'professional_id' => $request->input('professional_id'),
+                'scope' => $this->restricted() ? 'professional' : $request->input('scope', 'business'),
+                'professional_id' => $request->input('professional_id', $this->restricted() ? WorkCalendarAccess::profiles($business, $request->user())->value('id') : null),
                 'resource_id' => $request->input('resource_id'),
                 'mode' => $request->input('mode', 'single'),
                 'date' => $request->input('date', now($business->timezone)->toDateString()),
@@ -44,6 +47,7 @@ class BlockedTimeController extends Controller
                 'starts_at' => TimeInput::normalize($request->input('starts_at', '08:00')),
                 'ends_at' => TimeInput::normalize($request->input('ends_at', '18:00')),
                 'reason' => $request->input('reason', 'Otro'),
+                'all_day' => $request->boolean('all_day'),
             ],
         ]);
     }
@@ -57,15 +61,18 @@ class BlockedTimeController extends Controller
             'confirm_impact.accepted' => 'Revisa el impacto y confirma antes de guardar el bloqueo.',
         ]);
 
-        $blockedTimes = $this->slots($attributes)->map(function (array $slot) use ($attributes): BlockedTime {
-            return app('activeBusiness')->blockedTimes()->create([
+        $business = app('activeBusiness');
+        $blockedTimes = DB::transaction(function () use ($business, $attributes) {
+            $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
+
+            return $this->slots($attributes)->map(fn (array $slot): BlockedTime => $business->blockedTimes()->create([
                 'professional_id' => $attributes['scope'] === 'professional' ? $attributes['professional_id'] : null,
                 'resource_id' => $attributes['scope'] === 'resource' ? $attributes['resource_id'] : null,
                 'starts_at' => $slot['starts_at'],
                 'ends_at' => $slot['ends_at'],
                 'reason' => $attributes['reason'],
-            ]);
-        });
+            ]));
+        }, 3);
 
         $blockedTime = $blockedTimes->firstOrFail();
         $message = $blockedTimes->count() === 1
@@ -93,7 +100,7 @@ class BlockedTimeController extends Controller
             'starts_at' => $blockedTime->starts_at->format('H:i'),
             'ends_at' => $blockedTime->ends_at->format('H:i'),
             'reason' => $blockedTime->reason ?: 'Otro',
-        ]);
+        ], collect([['starts_at' => $blockedTime->starts_at, 'ends_at' => $blockedTime->ends_at]]));
 
         $suggestions = $impact->mapWithKeys(function (Appointment $appointment) use ($booking): array {
             return [$appointment->id => $this->suggestionsFor($appointment, $booking)->all()];
@@ -121,9 +128,11 @@ class BlockedTimeController extends Controller
             'date_to' => ['nullable', 'required_if:mode,multiple', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'weekdays' => ['nullable', 'array'],
             'weekdays.*' => ['integer', 'between:1,7'],
-            'starts_at' => ['required', TimeInput::VALIDATION_RULE],
-            'ends_at' => ['required', TimeInput::VALIDATION_RULE, 'after:starts_at'],
+            'starts_at' => ['exclude_if:all_day,1', 'required', TimeInput::VALIDATION_RULE],
+            'ends_at' => ['exclude_if:all_day,1', 'required', TimeInput::VALIDATION_RULE, 'after:starts_at'],
+            'all_day' => ['sometimes', 'boolean'],
             'reason' => ['required', 'string', 'max:160'],
+            'custom_reason' => ['nullable', 'string', 'max:160'],
         ], [
             'starts_at.required' => 'Indica la hora inicial del bloqueo.',
             'starts_at.date_format' => 'La hora inicial debe ser valida, por ejemplo 08:00.',
@@ -146,6 +155,13 @@ class BlockedTimeController extends Controller
             'scope' => 'tipo de bloqueo',
             'reason' => 'motivo',
         ]);
+        if ($this->restricted()) {
+            abort_unless($attributes['scope'] === 'professional', 403);
+            WorkCalendarAccess::authorizeProfessional($business, (int) ($attributes['professional_id'] ?? 0));
+        }
+        if ($attributes['reason'] === 'Otro' && filled($attributes['custom_reason'] ?? null)) {
+            $attributes['reason'] = $attributes['custom_reason'];
+        }
 
         if ($attributes['scope'] === 'professional') {
             $request->validate(['professional_id' => ['required']]);
@@ -178,10 +194,10 @@ class BlockedTimeController extends Controller
         return $attributes;
     }
 
-    private function impact(array $attributes)
+    private function impact(array $attributes, ?Collection $slots = null)
     {
         $business = app('activeBusiness');
-        $slots = $this->slots($attributes);
+        $slots ??= $this->slots($attributes);
 
         return $business->appointments()
             ->with(['client', 'professional', 'service', 'resource'])
@@ -190,8 +206,8 @@ class BlockedTimeController extends Controller
                 $slots->each(function (array $slot) use ($query): void {
                     $query->orWhere(function (Builder $query) use ($slot): void {
                         $query
-                            ->where('starts_at', '<', $slot['ends_at'])
-                            ->where('ends_at', '>', $slot['starts_at']);
+                            ->whereRaw('COALESCE(occupied_from, starts_at) < ?', [$slot['ends_at']->format('Y-m-d H:i:s')])
+                            ->whereRaw('COALESCE(occupied_until, ends_at) > ?', [$slot['starts_at']->format('Y-m-d H:i:s')]);
                     });
                 });
             })
@@ -199,16 +215,6 @@ class BlockedTimeController extends Controller
             ->when($attributes['scope'] === 'resource', fn (Builder $query): Builder => $query->where('resource_id', $attributes['resource_id']))
             ->orderBy('starts_at')
             ->get();
-    }
-
-    private function startsAt(array $attributes): CarbonImmutable
-    {
-        return BookingTime::local($attributes['date'], TimeInput::normalize($attributes['starts_at']), app('activeBusiness')->timezone);
-    }
-
-    private function endsAt(array $attributes): CarbonImmutable
-    {
-        return BookingTime::local($attributes['date'], TimeInput::normalize($attributes['ends_at']), app('activeBusiness')->timezone, 'ends_at');
     }
 
     private function slots(array $attributes): Collection
@@ -219,8 +225,10 @@ class BlockedTimeController extends Controller
             : collect([$attributes['date']]);
 
         return $dates->map(fn (string $date): array => [
-            'starts_at' => BookingTime::local($date, TimeInput::normalize($attributes['starts_at']), $business->timezone),
-            'ends_at' => BookingTime::local($date, TimeInput::normalize($attributes['ends_at']), $business->timezone, 'ends_at'),
+            'starts_at' => ! empty($attributes['all_day']) ? BookingTime::fromStorage($date, $business->timezone)
+                : BookingTime::local($date, TimeInput::normalize($attributes['starts_at']), $business->timezone),
+            'ends_at' => ! empty($attributes['all_day']) ? BookingTime::fromStorage($date, $business->timezone)->addDay()
+                : BookingTime::local($date, TimeInput::normalize($attributes['ends_at']), $business->timezone, 'ends_at'),
         ]);
     }
 
@@ -245,7 +253,15 @@ class BlockedTimeController extends Controller
 
     private function scopeOptions(): array
     {
+        if ($this->restricted()) {
+            return ['professional' => 'Mi agenda'];
+        }
         return [
+            'Almuerzo',
+            'Descanso',
+            'Diligencia personal',
+            'Capacitación',
+            'Ausencia',
             'business' => 'Agenda general',
             'professional' => 'Profesional',
             'resource' => 'Recurso',
@@ -291,5 +307,11 @@ class BlockedTimeController extends Controller
     private function authorizeTenant(BlockedTime $blockedTime): void
     {
         abort_unless($blockedTime->business_id === app('activeBusiness')->id, 404);
+        WorkCalendarAccess::authorizeProfessional(app('activeBusiness'), $blockedTime->professional_id);
+    }
+
+    private function restricted(): bool
+    {
+        return app('activeBusiness')->pivot?->role === \App\Models\BusinessUser::ROLE_PROFESSIONAL;
     }
 }

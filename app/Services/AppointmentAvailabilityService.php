@@ -13,6 +13,14 @@ use Carbon\CarbonInterface;
 
 class AppointmentAvailabilityService
 {
+    public function occupied(Service $service, CarbonInterface $start, CarbonInterface $end): array
+    {
+        return [
+            BookingTime::finish(BookingTime::fromInstant($start, $start->timezoneName), -(int) $service->preparation_before),
+            BookingTime::finish(BookingTime::fromInstant($end, $end->timezoneName), (int) $service->preparation_after),
+        ];
+    }
+
     public function validate(Business $business, Service $service, CarbonInterface $startsAt, CarbonInterface $endsAt, ?int $professionalId, ?int $resourceId, ?int $ignoreAppointmentId = null): array
     {
         $startsAt = BookingTime::fromInstant($startsAt, $business->timezone);
@@ -31,7 +39,12 @@ class AppointmentAvailabilityService
             $errors[] = 'La cita no cubre la duracion configurada del servicio.';
         }
 
-        if (! $this->isInsideBusinessSchedule($business, $startsAt, $endsAt)) {
+        [$occupiedFrom, $occupiedUntil] = $this->occupied($service, $startsAt, $endsAt);
+        if (! BookingTime::uniqueLocalTime($occupiedFrom) || ! BookingTime::uniqueLocalTime($occupiedUntil)) {
+            return ['El tiempo de preparación coincide con un cambio de hora. Elige otro horario.'];
+        }
+
+        if (! $this->isInsideBusinessSchedule($business, $occupiedFrom, $occupiedUntil)) {
             $errors[] = 'La cita queda fuera del horario general del negocio.';
         }
 
@@ -48,20 +61,21 @@ class AppointmentAvailabilityService
             $errors[] = 'El profesional seleccionado no presta este servicio.';
         }
 
-        if ($professionalId && ! $this->isInsideProfessionalSchedule($business, $professionalId, $startsAt, $endsAt)) {
+        if ($professionalId && ! $this->isInsideProfessionalSchedule($business, $professionalId, $occupiedFrom, $occupiedUntil)) {
             $errors[] = 'La cita queda fuera del horario del profesional.';
         }
 
-        if ($professionalId && $this->overlaps($business, $startsAt, $endsAt, 'professional_id', $professionalId, $ignoreAppointmentId)) {
+        if ($professionalId && $this->overlaps($business, $occupiedFrom, $occupiedUntil, 'professional_id', $professionalId, $ignoreAppointmentId)) {
             $errors[] = 'El profesional ya tiene una cita en ese horario.';
         }
 
         if ($resourceId && Resource::whereKey($resourceId)->where('business_id', $business->id)->exists()
-            && $this->overlaps($business, $startsAt, $endsAt, 'resource_id', $resourceId, $ignoreAppointmentId)) {
+            && $this->overlaps($business, $occupiedFrom, $occupiedUntil, 'resource_id', $resourceId, $ignoreAppointmentId)) {
             $errors[] = 'El recurso ya esta reservado en ese horario.';
         }
 
-        if ($this->hasBlockedTime($business, $startsAt, $endsAt, $professionalId, $resourceId)) {
+        if ($this->hasBlockedTime($business, $occupiedFrom, $occupiedUntil, $professionalId, $resourceId)
+            || $this->hasWorkBreak($business, $occupiedFrom, $occupiedUntil, $professionalId)) {
             $errors[] = 'El horario esta bloqueado en la agenda.';
         }
 
@@ -122,7 +136,7 @@ class AppointmentAvailabilityService
     private function isInsideBusinessSchedule(Business $business, CarbonInterface $startsAt, CarbonInterface $endsAt): bool
     {
         $weekday = $startsAt->dayOfWeekIso;
-        $schedule = $business->schedules()->where('weekday', $weekday)->first();
+        $schedule = $business->schedules()->whereNull('branch_id')->where('weekday', $weekday)->first();
 
         if (! $schedule) {
             return true;
@@ -143,9 +157,29 @@ class AppointmentAvailabilityService
             ->where($column, $id)
             ->whereNotIn('status', ['cancelled', 'completed'])
             ->when($ignoreAppointmentId, fn ($query) => $query->whereKeyNot($ignoreAppointmentId))
-            ->where('starts_at', '<', $endsAt)
-            ->where('ends_at', '>', $startsAt)
+            ->whereRaw('COALESCE(occupied_from, starts_at) < ?', [$endsAt->format('Y-m-d H:i:s')])
+            ->whereRaw('COALESCE(occupied_until, ends_at) > ?', [$startsAt->format('Y-m-d H:i:s')])
             ->exists();
+    }
+
+    private function hasWorkBreak(Business $business, CarbonInterface $start, CarbonInterface $end, ?int $professionalId): bool
+    {
+        $breaks = $business->workBreaks()->where('is_active', true)
+            ->where(fn ($query) => $query->whereNull('professional_id')
+                ->when($professionalId, fn ($query) => $query->orWhere('professional_id', $professionalId)))
+            ->get()->groupBy('weekday');
+
+        for ($day = $start->toImmutable()->startOfDay(); $day->lt($end); $day = $day->addDay()) {
+            $date = $day->toDateString();
+            foreach ($breaks->get($day->dayOfWeekIso, []) as $break) {
+                if ($date.' '.$break->starts_at < $end->format('Y-m-d H:i:s')
+                    && $date.' '.$break->ends_at > $start->format('Y-m-d H:i:s')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private function hasBlockedTime(Business $business, CarbonInterface $startsAt, CarbonInterface $endsAt, ?int $professionalId, ?int $resourceId): bool
