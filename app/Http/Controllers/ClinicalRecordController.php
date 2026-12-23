@@ -398,7 +398,11 @@ class ClinicalRecordController extends Controller
             return redirect()->route('agenda.create', ['client_id' => $chart->client_id])->with('status', 'Atención finalizada.');
         }
 
-        return redirect()->route('clinical-records.show', $chart)->with('status', 'Registro clínico guardado.');
+        $message = $request->input('status') === ClinicalRecord::STATUS_FINAL
+            ? 'Atención finalizada.'
+            : 'Borrador guardado.';
+
+        return redirect()->route('clinical-records.show', $chart)->with('status', $message);
     }
 
     public function templates(Request $request)

@@ -1,20 +1,29 @@
 import './bootstrap';
 
+const submittingForms = new Map();
+
 document.addEventListener('submit', (event) => {
     const form = event.target;
 
-    if (!(form instanceof HTMLFormElement) || form.dataset.disableSubmit === 'false') {
+    if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.dataset.disableSubmit === 'false') {
+        return;
+    }
+    if (submittingForms.has(form)) {
+        event.preventDefault();
         return;
     }
 
     const submitter = event.submitter;
+    submittingForms.set(form, submitter);
+    form.setAttribute('aria-busy', 'true');
 
-    if (!(submitter instanceof HTMLButtonElement) || submitter.disabled) {
+    if (!(submitter instanceof HTMLButtonElement)) {
         return;
     }
 
-    submitter.dataset.originalLabel = submitter.textContent.trim();
-    submitter.disabled = true;
+    // A disabled submitter is omitted when the browser serializes the form.
+    submitter.dataset.originalLabel = submitter.innerHTML;
+    submitter.setAttribute('aria-disabled', 'true');
     submitter.setAttribute('aria-busy', 'true');
 
     if (submitter.dataset.loadingLabel) {
@@ -26,6 +35,19 @@ document.addEventListener('submit', (event) => {
     if (! submitter.querySelector('svg')) {
         submitter.textContent = 'Procesando...';
     }
+});
+
+window.addEventListener('pageshow', () => {
+    for (const [form, button] of submittingForms) {
+        form.removeAttribute('aria-busy');
+        if (button instanceof HTMLButtonElement) {
+            button.removeAttribute('aria-disabled');
+            button.removeAttribute('aria-busy');
+            button.innerHTML = button.dataset.originalLabel;
+            delete button.dataset.originalLabel;
+        }
+    }
+    submittingForms.clear();
 });
 
 document.addEventListener('DOMContentLoaded', () => {

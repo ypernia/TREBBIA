@@ -1041,6 +1041,25 @@ class TrebbiaFlowTest extends TestCase
         $this->assertStringNotContainsString('formato H:i', $message);
     }
 
+    public function test_an_invalid_day_does_not_partially_update_business_hours(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $this->openWeekday($business, 1);
+        $this->openWeekday($business, 2);
+        $schedule = array_fill(1, 7, ['is_closed' => 1]);
+        $schedule[1] = ['opens_at' => '10:00', 'closes_at' => '17:00', 'is_closed' => 0];
+        $schedule[2] = ['opens_at' => '10:00', 'closes_at' => '09:00', 'is_closed' => 0];
+
+        $this->actingAs($user)->withSession(['business_id' => $business->id])
+            ->from(route('schedules.edit'))
+            ->put(route('schedules.update'), ['schedule' => $schedule])
+            ->assertSessionHasErrors('schedule.2.closes_at');
+
+        $this->assertDatabaseHas('business_schedules', [
+            'business_id' => $business->id, 'weekday' => 1, 'opens_at' => '08:00', 'closes_at' => '18:00',
+        ]);
+    }
+
     public function test_onboarding_schedule_accepts_mobile_time_values(): void
     {
         [$user, $business] = $this->tenantUser();

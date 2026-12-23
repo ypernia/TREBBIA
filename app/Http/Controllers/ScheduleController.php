@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\BusinessSchedule;
 use App\Support\TimeInput;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ScheduleController extends Controller
 {
@@ -29,26 +30,35 @@ class ScheduleController extends Controller
             'schedule.*.is_closed' => ['nullable', 'boolean'],
         ], $this->scheduleMessages(), $this->scheduleAttributes());
 
-        $business = app('activeBusiness');
-
-        foreach ($this->weekdays() as $weekday => $label) {
+        $rules = [];
+        foreach (array_keys($this->weekdays()) as $weekday) {
             $row = $attributes['schedule'][$weekday] ?? [];
             $isClosed = (bool) ($row['is_closed'] ?? false);
 
-            $request->validate([
+            $rules += [
                 "schedule.{$weekday}.closes_at" => [$isClosed ? 'nullable' : 'required', TimeInput::VALIDATION_RULE, "after:schedule.{$weekday}.opens_at"],
                 "schedule.{$weekday}.opens_at" => [$isClosed ? 'nullable' : 'required', TimeInput::VALIDATION_RULE],
-            ], $this->scheduleMessages(), $this->scheduleAttributes());
-
-            BusinessSchedule::updateOrCreate(
-                ['business_id' => $business->id, 'branch_id' => null, 'weekday' => $weekday],
-                [
-                    'opens_at' => $isClosed ? null : TimeInput::normalize($row['opens_at']),
-                    'closes_at' => $isClosed ? null : TimeInput::normalize($row['closes_at']),
-                    'is_closed' => $isClosed,
-                ],
-            );
+            ];
         }
+        $request->validate($rules, $this->scheduleMessages(), $this->scheduleAttributes());
+
+        $business = app('activeBusiness');
+        DB::transaction(function () use ($attributes, $business): void {
+            $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
+            foreach (array_keys($this->weekdays()) as $weekday) {
+                $row = $attributes['schedule'][$weekday];
+                $isClosed = (bool) ($row['is_closed'] ?? false);
+
+                BusinessSchedule::updateOrCreate(
+                    ['business_id' => $business->id, 'branch_id' => null, 'weekday' => $weekday],
+                    [
+                        'opens_at' => $isClosed ? null : TimeInput::normalize($row['opens_at']),
+                        'closes_at' => $isClosed ? null : TimeInput::normalize($row['closes_at']),
+                        'is_closed' => $isClosed,
+                    ],
+                );
+            }
+        }, 3);
 
         return redirect()->route('schedules.edit')->with('status', 'Horarios actualizados.');
     }

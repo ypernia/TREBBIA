@@ -31,6 +31,7 @@
             <input class="trebbia-input" id="clinical-patient-search" type="search" autocomplete="off">
             <p id="clinical-patient-status" class="my-2 text-sm" role="status"></p>
             <div id="clinical-patient-results" class="flex flex-wrap gap-2"></div>
+            <button type="button" id="clinical-context-retry" class="trebbia-button trebbia-button-secondary mt-3" hidden>Reintentar carga del expediente</button>
             <button type="button" id="new-clinical-patient" class="trebbia-button trebbia-button-secondary mt-3">Crear paciente</button>
             <dialog id="clinical-patient-dialog" class="trebbia-card max-h-[90vh] w-[min(92vw,30rem)] overflow-y-auto p-5">
                 <form id="clinical-patient-create" class="space-y-3">
@@ -159,6 +160,8 @@
             const treatmentChoice = document.getElementById('clinical-treatment-choice');
             const treatmentId = document.getElementById('clinical-treatment-id');
             const businessDate = @js(now($business->timezone)->toDateString());
+            const retryContext = document.getElementById('clinical-context-retry');
+            let contextRequest;
             function selectPatient(patient) {
                 if (selected && String(selected.id) !== String(patient.id) &&
                     !window.confirm('¿Cambiar el paciente? Se descartarán los datos de la atención que estás preparando.')) return;
@@ -172,27 +175,40 @@
                 patientDetail.textContent = [patient.document_number, patient.phone, patient.email,
                     age !== null && age >= 0 ? age + ' años' : null].filter(Boolean).join(' · ');
                 form.querySelectorAll('button[name="status"]').forEach(button => button.disabled = false);
-                if (!document.getElementById('clinical-patient-search')) return;
+                if (retryContext) loadPatientContext(patient);
+            }
+            function loadPatientContext(patient) {
+                contextRequest?.abort();
+                contextRequest = new AbortController();
+                retryContext.hidden = true;
                 chartLink.hidden = true;
-                chartNumber.textContent = 'Expediente por vincular';
+                chartNumber.textContent = 'Buscando expediente…';
                 treatmentChoice.hidden = true;
                 treatmentId.replaceChildren(new Option('Sin vincular o crear uno nuevo', ''));
                 const url = @js(route('clinical-records.patients.context', ['cliente' => '__patient__']));
-                fetch(url.replace('__patient__', encodeURIComponent(patient.id)), {headers: {Accept: 'application/json'}})
+                fetch(url.replace('__patient__', encodeURIComponent(patient.id)), {
+                    headers: {Accept: 'application/json'}, signal: contextRequest.signal,
+                })
                     .then(response => {
                         if (!response.ok) throw Error();
                         return response.json();
                     })
                     .then(context => {
-                        if (selected?.id !== patient.id || !context.url) return;
-                        chartNumber.textContent = context.number;
+                        if (selected?.id !== patient.id) return;
+                        chartNumber.textContent = context.number || 'Expediente por vincular';
+                        if (!context.url) return;
                         chartLink.href = context.url;
                         chartLink.hidden = false;
                         context.treatments.forEach(treatment => treatmentId.add(new Option(treatment.name, treatment.id)));
                         treatmentChoice.hidden = !context.treatments.length;
                     })
-                    .catch(() => {});
+                    .catch(error => {
+                        if (error.name === 'AbortError' || selected?.id !== patient.id) return;
+                        chartNumber.textContent = 'No se pudo cargar el expediente';
+                        retryContext.hidden = false;
+                    });
             }
+            retryContext?.addEventListener('click', () => loadPatientContext(selected));
             if (selected) selectPatient(selected);
             form.addEventListener('input', () => changed = true);
             window.addEventListener('beforeunload', event => {
@@ -214,6 +230,8 @@
             const dialog = document.getElementById('clinical-patient-dialog');
             const create = document.getElementById('clinical-patient-create');
             const errors = document.getElementById('clinical-patient-errors');
+            const createButton = create.querySelector('button:not([type="button"])');
+            let creating = false;
             let timer;
             let controller;
             search.addEventListener('input', () => {
@@ -250,9 +268,10 @@
             document.getElementById('close-patient-dialog').onclick = () => dialog.close();
             create.addEventListener('submit', async event => {
                 event.preventDefault();
+                if (creating) return;
+                creating = true;
                 errors.textContent = '';
-                const button = event.submitter;
-                button.disabled = true;
+                createButton.disabled = true;
                 try {
                     const response = await fetch(@js(route('clinical-records.patients.store')), {
                         method: 'POST', headers: {Accept: 'application/json'}, body: new FormData(create),
@@ -268,7 +287,8 @@
                 } catch {
                     errors.textContent = 'No se pudo crear el paciente.';
                 } finally {
-                    button.disabled = false;
+                    creating = false;
+                    createButton.disabled = false;
                 }
             });
         })();

@@ -57,7 +57,7 @@
             <section class="trebbia-card p-6">
                 <h2 class="text-xl font-bold">Selecciona tu cita</h2>
 
-                <form id="booking-search-form" method="GET" action="{{ route('public-booking.show', $business->slug) }}" class="mt-5 grid gap-4 sm:grid-cols-2">
+                <form id="booking-search-form" data-disable-submit="false" method="GET" action="{{ route('public-booking.show', $business->slug) }}" class="mt-5 grid gap-4 sm:grid-cols-2">
                     <div>
                         <label class="trebbia-label" for="service_id">Servicio</label>
                         <select class="trebbia-input" id="service_id" name="service_id" required>
@@ -85,13 +85,14 @@
                     </div>
                 </form>
 
-                <form method="POST" action="{{ route('public-booking.store', $business->slug) }}" class="mt-6 grid gap-4">
+                <p id="booking-search-status" class="mt-3 text-sm text-[#53615d]" role="status"></p>
+                <form id="booking-confirmation-form" method="POST" action="{{ route('public-booking.store', $business->slug) }}" class="mt-6 grid gap-4">
                     @csrf
                     <input type="hidden" name="service_id" value="{{ $selectedService?->id }}">
                     <input type="hidden" name="professional_id" value="{{ $selectedProfessional?->id }}">
                     <input type="hidden" name="date" value="{{ $date->format('Y-m-d') }}">
 
-                    <div>
+                    <div id="booking-slots">
                         <p class="trebbia-label">Horarios disponibles</p>
                         <div class="grid gap-2 sm:grid-cols-4">
                             @forelse ($availableSlots as $slot)
@@ -124,12 +125,13 @@
                         </div>
                     </div>
 
-                    <button class="trebbia-button" @disabled(! $selectedService || ! $selectedProfessional || $availableSlots->isEmpty())>Confirmar solicitud</button>
+                    <p id="booking-selection" class="text-sm text-[#53615d]"></p>
+                    <button id="booking-confirm" class="trebbia-button" @disabled(! $selectedService || ! $selectedProfessional || $availableSlots->isEmpty())>Confirmar solicitud</button>
                 </form>
             </section>
 
             <aside class="space-y-6">
-                <section class="trebbia-card p-5">
+                <section id="booking-detail" class="trebbia-card p-5">
                     <h2 class="text-lg font-bold">Detalle</h2>
                     <div class="mt-4 space-y-3 text-sm text-[#53615d]">
                         <p><span class="font-bold text-[#18211f]">Servicio:</span> {{ $selectedService?->name ?: 'Por seleccionar' }}</p>
@@ -160,6 +162,15 @@
         const selectedProfessionalId = @json($selectedProfessional?->id);
         const serviceSelect = document.getElementById('service_id');
         const professionalSelect = document.getElementById('professional_id');
+        const searchForm = document.getElementById('booking-search-form');
+        const confirmationForm = document.getElementById('booking-confirmation-form');
+        const searchStatus = document.getElementById('booking-search-status');
+        const dateInput = document.getElementById('date');
+        const slots = document.getElementById('booking-slots');
+        const confirmButton = document.getElementById('booking-confirm');
+        const selection = document.getElementById('booking-selection');
+        const keys = ['service_id', 'professional_id', 'date'];
+        let searchRequest;
 
         function syncProfessionals(preserveSelected = false) {
             const professionals = professionalOptionsByService[serviceSelect.value] || [];
@@ -177,8 +188,64 @@
             professionalSelect.disabled = professionals.length === 0;
         }
 
+        function updateSelection() {
+            const time = confirmationForm.querySelector('input[name="starts_at"]:checked')?.value;
+            selection.textContent = time
+                ? [serviceSelect.selectedOptions[0].textContent, professionalSelect.selectedOptions[0].textContent,
+                    dateInput.value.split('-').reverse().join('/'), time].join(' · ')
+                : '';
+        }
+
+        function invalidateSlots() {
+            searchRequest?.abort();
+            confirmButton.disabled = true;
+            slots.hidden = true;
+            selection.textContent = '';
+            searchStatus.textContent = 'Busca horarios para la nueva selección.';
+        }
+
         serviceSelect.addEventListener('change', () => {
             syncProfessionals(false);
+            invalidateSlots();
+        });
+        professionalSelect.addEventListener('change', invalidateSlots);
+        dateInput.addEventListener('input', invalidateSlots);
+        confirmationForm.addEventListener('change', updateSelection);
+        confirmationForm.addEventListener('submit', event => {
+            if (confirmButton.disabled || keys.some(key => searchForm.elements[key].value !== confirmationForm.elements[key].value)) {
+                event.preventDefault();
+                invalidateSlots();
+            }
+        });
+        searchForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            invalidateSlots();
+            searchRequest = new AbortController();
+            const signal = searchRequest.signal;
+            searchStatus.textContent = 'Buscando horarios…';
+            const url = new URL(searchForm.action);
+            url.search = new URLSearchParams(new FormData(searchForm)).toString();
+
+            try {
+                const response = await fetch(url, {signal});
+                if (!response.ok) throw Error();
+                const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+                if (signal.aborted) return;
+                const freshForm = page.getElementById('booking-confirmation-form');
+                const freshSlots = page.getElementById('booking-slots');
+                if (!freshForm || !freshSlots) throw Error();
+                keys.forEach(key => confirmationForm.elements[key].value = freshForm.elements[key].value);
+                slots.replaceChildren(...freshSlots.childNodes);
+                slots.hidden = false;
+                document.getElementById('booking-detail').replaceChildren(...page.getElementById('booking-detail').childNodes);
+                confirmButton.disabled = page.getElementById('booking-confirm').disabled;
+                searchStatus.textContent = confirmButton.disabled && professionalSelect.value
+                    ? 'No hay horarios disponibles para esta selección. Prueba otra fecha.'
+                    : '';
+                history.replaceState(null, '', url);
+            } catch (error) {
+                if (error.name !== 'AbortError') searchStatus.textContent = 'No se pudieron cargar los horarios. Pulsa Buscar horarios para reintentar.';
+            }
         });
         syncProfessionals(true);
     </script>
