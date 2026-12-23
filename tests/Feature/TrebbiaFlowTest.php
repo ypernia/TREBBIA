@@ -784,6 +784,28 @@ class TrebbiaFlowTest extends TestCase
         $this->assertDatabaseHas('clinical_audit_events', ['actor_id' => $user->id, 'action' => 'addendum_created']);
     }
 
+    public function test_clinical_form_submission_without_a_button_value_saves_a_draft(): void
+    {
+        [$user, $business] = $this->tenantUser();
+        $business->update(['industry' => 'Fisioterapia']);
+        $business->professionals()->create(['name' => 'Profesional de prueba', 'is_active' => true, 'user_id' => $user->id]);
+        $client = $business->clients()->create(['name' => 'Paciente de prueba', 'is_active' => true]);
+        $payload = ['client_id' => $client->id, 'record_date' => '2026-12-22', 'reason_for_visit' => 'Valoración'];
+
+        $this->withSession(['business_id' => $business->id])
+            ->post(route('clinical-records.save'), $payload)->assertRedirect();
+
+        $record = ClinicalRecord::where('client_id', $client->id)->sole();
+        $this->assertSame(ClinicalRecord::STATUS_DRAFT, $record->status);
+        $this->assertNull($record->finalized_at);
+        $route = route('clinical-records.draft.update', [$record->clinical_chart_id, $record]);
+        $this->put($route, array_replace($payload, ['reason_for_visit' => 'Valoración actualizada', 'schedule_next' => 1]))
+            ->assertRedirect(route('clinical-records.show', $record->clinical_chart_id));
+        $this->assertSame('Valoración actualizada', $record->fresh()->reason_for_visit);
+        $this->assertSame(ClinicalRecord::STATUS_DRAFT, $record->fresh()->status);
+        $this->assertNull($record->fresh()->finalized_at);
+    }
+
     public function test_clinical_chart_requires_an_explicit_patient_grant(): void
     {
         [$owner, $business] = $this->tenantUser();

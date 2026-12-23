@@ -343,6 +343,9 @@ class ClinicalRecordController extends Controller
 
     private function payload(Request $request): array
     {
+        // A keyboard submission may arrive without the submit button's value.
+        $request->mergeIfMissing(['status' => ClinicalRecord::STATUS_DRAFT]);
+
         $data = $request->validate([
             'record_date' => 'required|date_format:Y-m-d',
             'kind' => ['nullable', Rule::in(array_keys(self::KINDS))],
@@ -351,6 +354,9 @@ class ClinicalRecordController extends Controller
             ...array_fill_keys(array_diff(array_keys(self::FIELDS), ['reason_for_visit', 'pain_scale']), 'nullable|string|max:5000'),
             'status' => 'required|in:draft,final',
             'answers' => 'nullable|array',
+        ], [
+            'status.required' => 'Elige Guardar borrador o Finalizar atención.',
+            'status.in' => 'Elige Guardar borrador o Finalizar atención.',
         ]);
         unset($data['answers']);
 
