@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BookingPaymentOrder;
+use App\Services\BookingPayments;
+
 use App\Models\Appointment;
 use App\Models\BookingNotification;
 use App\Models\BookingRequest;
@@ -119,7 +122,7 @@ class PublicBookingController extends Controller
                 ]));
             }
 
-            $appointment = $this->booking->createAppointment($business, [
+            $appointment = app(BookingPayments::class)->start($business, [
                 'client_id' => $client->id,
                 'service_id' => $service->id,
                 'professional_id' => $attributes['professional_id'],
@@ -134,6 +137,9 @@ class PublicBookingController extends Controller
                 'notes' => $attributes['notes'] ?? null,
             ]);
 
+            if ($appointment instanceof BookingPaymentOrder) {
+                return redirect()->to(BookingPaymentController::link($appointment));
+            }
             $this->notifier->notify($business, $appointment, false);
         } catch (ValidationException $exception) {
             $errors = $exception->errors();
@@ -201,7 +207,7 @@ class PublicBookingController extends Controller
     {
         $this->authorizePublicProposal($business, $bookingRequest);
         try {
-            $appointment = DB::transaction(function () use ($business, $bookingRequest): ?Appointment {
+            $appointment = DB::transaction(function () use ($business, $bookingRequest): Appointment|BookingPaymentOrder|null {
                 $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
                 $bookingRequest = $this->lockPendingProposal($business, $bookingRequest);
                 if (! $bookingRequest) {
@@ -241,6 +247,10 @@ class PublicBookingController extends Controller
             return $this->proposalAlreadyHandled($business);
         }
 
+        if ($appointment instanceof BookingPaymentOrder) {
+            return redirect()->to(BookingPaymentController::link($appointment));
+        }
+
         $notifications->bookingAlternativeAcceptedByClient($appointment);
 
         return $this->redirectToConfirmation($business, $appointment);
@@ -248,6 +258,14 @@ class PublicBookingController extends Controller
 
     private function redirectToConfirmation(Business $business, Appointment $appointment): RedirectResponse
     {
+        $optional = app(\App\Services\BookingPaymentPolicy::class)->simulatorAvailable()
+            ? $business->bookingPaymentOrders()->where('appointment_id', $appointment->id)
+                ->where('status', 'pending')->where('expires_at', '>', now('UTC'))->first()
+            : null;
+        if ($optional) {
+            return redirect()->to(BookingPaymentController::link($optional));
+        }
+
         return redirect()->to(URL::temporarySignedRoute('public-booking.confirmation', now()->addHour(), [
             'business' => $business->slug,
             'appointment' => $appointment->id,

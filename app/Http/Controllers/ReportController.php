@@ -32,7 +32,7 @@ class ReportController extends Controller
             ->get();
 
         $completedAppointments = $appointments->where('status', 'completed');
-        $estimatedRevenueCents = $completedAppointments->sum(fn (Appointment $appointment): int => $appointment->service?->price_cents ?? 0);
+        $estimatedRevenueCents = $completedAppointments->sum(fn (Appointment $appointment): int => $this->estimate($appointment));
 
         return view('reports.index', [
             'business' => $business,
@@ -85,7 +85,7 @@ class ReportController extends Controller
             ->map(fn (Collection $items): array => [
                 'name' => $items->first()->service->name,
                 'count' => $items->count(),
-                'revenue_cents' => $items->where('status', 'completed')->sum(fn (Appointment $appointment): int => $appointment->service?->price_cents ?? 0),
+                'revenue_cents' => $items->where('status', 'completed')->sum(fn (Appointment $appointment): int => $this->estimate($appointment)),
             ])
             ->sortByDesc('count')
             ->take(5)
@@ -105,5 +105,10 @@ class ReportController extends Controller
             ->sortByDesc('count')
             ->take(5)
             ->values();
+    }
+
+    private function estimate(Appointment $appointment): int
+    {
+        return $appointment->agreed_price_minor ?? $appointment->service?->price_cents ?? 0;
     }
 }

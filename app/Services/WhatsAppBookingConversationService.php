@@ -125,11 +125,12 @@ class WhatsAppBookingConversationService
         ]);
         $service = $this->booking->service($business, $data['service_id']);
         $sourceReference = $this->bookingSourceReference($business, $conversation, $data, $time);
+        $appointment = null;
 
         try {
             $startsAt = BookingTime::local($data['date'], $time, $business->timezone);
             if (($settings['appointment_status'] ?? Appointment::STATUS_SCHEDULED) === Appointment::STATUS_CONFIRMED) {
-                $appointment = $this->booking->createAppointment($business, [
+                $appointment = app(BookingPayments::class)->start($business, [
                     'client_id' => $client->id,
                     'service_id' => $data['service_id'],
                     'professional_id' => $data['professional_id'],
@@ -174,6 +175,12 @@ class WhatsAppBookingConversationService
                 : "Ese horario acaba de ser reservado, pero encontre estas opciones:\n\n".implode("\n", $alternatives)."\n\nEscribe el horario que prefieres.";
         }
 
+        if ($appointment instanceof \App\Models\BookingPaymentOrder) {
+            $this->setConversationState($conversation, null, 'completed', ['payment_reference' => $appointment->reference]);
+
+            return 'Horario retenido. La cita se confirma al verificar el anticipo: '.\App\Http\Controllers\BookingPaymentController::link($appointment);
+        }
+
         $conversation->update([
             'appointment_id' => $appointment->id ?? null,
             'status' => Conversation::STATUS_CLOSED,
@@ -190,6 +197,11 @@ class WhatsAppBookingConversationService
 
         $start = $appointment->localStart($business->timezone);
         $reply = $settings['confirmation_message']."\n\nServicio: {$appointment->service->name}\nFecha: ".$start->format('d/m/Y')."\nHora: ".$start->format('H:i')."\nProfesional: {$appointment->professional->name}";
+
+        if (app(BookingPaymentPolicy::class)->simulatorAvailable()
+            && ($order = $appointment->paymentOrder()->where('status', 'pending')->where('expires_at', '>', now('UTC'))->first())) {
+            $reply .= "\n\nPago opcional: ".app(SimulatedBookingPaymentProvider::class)->checkoutUrl($order);
+        }
 
         return $live && AppointmentCalendar::canExport($appointment)
             ? $reply."\n\nAgregar a mi calendario: ".AppointmentCalendar::link($business, $appointment)

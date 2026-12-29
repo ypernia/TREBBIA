@@ -65,7 +65,21 @@ class BlockedTimeController extends Controller
         $blockedTimes = DB::transaction(function () use ($business, $attributes) {
             $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
 
-            return $this->slots($attributes)->map(fn (array $slot): BlockedTime => $business->blockedTimes()->create([
+            $slots = $this->slots($attributes);
+            foreach ($slots as $slot) {
+                $from = BookingTime::fromInstant($slot['starts_at'], $business->timezone)->utc();
+                $until = BookingTime::fromInstant($slot['ends_at'], $business->timezone)->utc();
+                $conflict = $business->bookingPaymentHolds()->where('status', 'active')->where('expires_at', '>', now('UTC'))
+                    ->where('occupied_from', '<', $until)->where('occupied_until', '>', $from)
+                    ->when($attributes['scope'] === 'professional', fn ($query) => $query->where('professional_id', $attributes['professional_id']))
+                    ->when($attributes['scope'] === 'resource', fn ($query) => $query->where('resource_id', $attributes['resource_id']))
+                    ->exists();
+                if ($conflict) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['starts_at' => 'El bloqueo coincide con una reserva esperando pago. Intenta al vencer su plazo.']);
+                }
+            }
+
+            return $slots->map(fn (array $slot): BlockedTime => $business->blockedTimes()->create([
                 'professional_id' => $attributes['scope'] === 'professional' ? $attributes['professional_id'] : null,
                 'resource_id' => $attributes['scope'] === 'resource' ? $attributes['resource_id'] : null,
                 'starts_at' => $slot['starts_at'],

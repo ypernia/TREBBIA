@@ -65,7 +65,14 @@ class SettingsController extends Controller
             abort_unless(app(PlanEntitlements::class)->can(app('activeBusiness'), 'public_booking.enabled'), 403);
         }
 
-        app('activeBusiness')->update($attributes);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($attributes): void {
+            $business = app('activeBusiness')->newQuery()->lockForUpdate()->findOrFail(app('activeBusiness')->id);
+            if (($business->timezone !== $attributes['timezone'] || $business->currency !== $attributes['currency'])
+                && $business->bookingPaymentHolds()->where('status', 'active')->where('expires_at', '>', now('UTC'))->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['timezone' => 'Espera a que terminen los pagos pendientes antes de cambiar la zona horaria o la moneda.']);
+            }
+            $business->update($attributes);
+        });
 
         return redirect()->route('settings.index')->with('status', 'Perfil del negocio actualizado.');
     }

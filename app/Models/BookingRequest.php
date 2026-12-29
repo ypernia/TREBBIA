@@ -18,6 +18,8 @@ class BookingRequest extends Model
 
     public const STATUS_EXPIRED = 'expired';
 
+    public const STATUS_AWAITING_PAYMENT = 'awaiting_payment';
+
     protected $fillable = [
         'business_id',
         'branch_id',
@@ -55,6 +57,7 @@ class BookingRequest extends Model
     {
         return [
             self::STATUS_PENDING => 'Pendiente',
+            self::STATUS_AWAITING_PAYMENT => 'Esperando pago',
             self::STATUS_ACCEPTED => 'Aceptada',
             self::STATUS_REJECTED => 'Rechazada',
             self::STATUS_EXPIRED => 'Expirada',

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Appointment;
+use App\Models\BookingPaymentOrder;
 use App\Models\BookingNotification;
 use App\Models\AppointmentSlotLock;
 use App\Models\BookingRequest;
@@ -136,7 +137,7 @@ class BookingEngine
             ->values();
     }
 
-    public function createAppointment(Business $business, array $attributes): Appointment
+    public function createAppointment(Business $business, array $attributes, ?BookingPaymentOrder $paidOrder = null): Appointment
     {
         if (! $this->entitlements->can($business, 'appointment.create')) {
             throw ValidationException::withMessages(['plan' => 'Tu membresia no permite crear citas en este momento.']);
@@ -146,7 +147,7 @@ class BookingEngine
             throw ValidationException::withMessages(['plan' => 'Alcanzaste el limite de citas mensuales de tu membresia.']);
         }
 
-        return DB::transaction(function () use ($business, $attributes): Appointment {
+        return DB::transaction(function () use ($business, $attributes, $paidOrder): Appointment {
             $business->newQuery()->whereKey($business->id)->lockForUpdate()->firstOrFail();
             $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
             $startsAt = $attributes['starts_at'] instanceof DateTimeInterface
@@ -209,6 +210,8 @@ class BookingEngine
                 'starts_at' => $startsAt,
                 'ends_at' => $endsAt,
                 'status' => $attributes['status'] ?? 'scheduled',
+                'agreed_price_minor' => $paidOrder?->total_minor ?? ($service->price_type === Service::PRICE_FIXED ? $service->price_cents : null),
+                'agreed_currency' => $paidOrder?->currency ?? ($service->price_type === Service::PRICE_FIXED ? $business->currency : null),
                 'source_channel' => $sourceChannel,
                 'source_reference' => $attributes['source_reference'] ?? null,
                 'idempotency_key' => $idempotencyKey,
@@ -298,9 +301,9 @@ class BookingEngine
         });
     }
 
-    public function approveBookingRequest(BookingRequest $bookingRequest, ?int $userId, ?string $notes = null): Appointment
+    public function approveBookingRequest(BookingRequest $bookingRequest, ?int $userId, ?string $notes = null): Appointment|BookingPaymentOrder
     {
-        return DB::transaction(function () use ($bookingRequest, $userId, $notes): Appointment {
+        return DB::transaction(function () use ($bookingRequest, $userId, $notes): Appointment|BookingPaymentOrder {
             Business::whereKey($bookingRequest->business_id)->lockForUpdate()->firstOrFail();
             $lockedRequest = BookingRequest::query()
                 ->with(['business', 'service'])
@@ -317,7 +320,7 @@ class BookingEngine
                 throw ValidationException::withMessages(['starts_at' => 'Elige un nuevo horario para esta solicitud.']);
             }
 
-            $appointment = $this->createAppointment($lockedRequest->business, [
+            $result = app(BookingPayments::class)->start($lockedRequest->business, [
                 'branch_id' => $lockedRequest->branch_id,
                 'client_id' => $lockedRequest->client_id,
                 'service_id' => $lockedRequest->service_id,
@@ -332,7 +335,19 @@ class BookingEngine
                     'booking_request_id' => $lockedRequest->id,
                 ],
                 'notes' => $lockedRequest->notes,
-            ]);
+            ], $lockedRequest);
+
+            if ($result instanceof BookingPaymentOrder) {
+                $lockedRequest->update([
+                    'status' => BookingRequest::STATUS_AWAITING_PAYMENT,
+                    'decided_at' => now(),
+                    'decided_by' => $userId,
+                    'decision_notes' => $notes,
+                ]);
+
+                return $result;
+            }
+            $appointment = $result;
 
             $lockedRequest->update([
                 'appointment_id' => $appointment->id,

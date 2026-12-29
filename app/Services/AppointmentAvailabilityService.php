@@ -152,7 +152,13 @@ class AppointmentAvailabilityService
 
     private function overlaps(Business $business, CarbonInterface $startsAt, CarbonInterface $endsAt, string $column, int $id, ?int $ignoreAppointmentId): bool
     {
-        return Appointment::query()
+        return $business->bookingPaymentHolds()
+            ->where($column, $id)
+            ->where('status', 'active')
+            ->where('expires_at', '>', now('UTC'))
+            ->where('occupied_from', '<', $endsAt->toImmutable()->utc()->format('Y-m-d H:i:s'))
+            ->where('occupied_until', '>', $startsAt->toImmutable()->utc()->format('Y-m-d H:i:s'))
+            ->exists() || Appointment::query()
             ->where('business_id', $business->id)
             ->where($column, $id)
             ->whereNotIn('status', ['cancelled', 'completed'])

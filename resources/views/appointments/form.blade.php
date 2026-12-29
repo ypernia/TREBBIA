@@ -16,6 +16,19 @@
         $selectedStatus = old('status', request('status', $appointment->status ?: 'scheduled'));
     @endphp
 
+    @if ($appointment->exists && in_array($business->pivot?->role, ['owner', 'admin'], true))
+        @php($payment = $appointment->paymentOrder()->where('business_id', $business->id)->with(['appointment', 'movements'])->first())
+        @if ($payment)
+            <aside class="trebbia-card mb-4 max-w-4xl p-4">
+                <strong>{{ $payment->statusLabel() }}</strong>
+                @if ($payment->balanceMinor() !== null)
+                    <span> · Saldo COP {{ number_format($payment->balanceMinor() / 100, 2, ',', '.') }}</span>
+                @endif
+                <a href="{{ route('booking-payments.index') }}" class="ml-2 font-semibold text-[#245f57]">Ver recaudos</a>
+            </aside>
+        @endif
+    @endif
+
     @if ($appointment->exists && $appointment->client_id && $appointment->status !== \App\Models\Appointment::STATUS_CANCELLED
         && \App\Support\ModuleAvailability::clinicalHistory($business)
         && app(\App\Support\ClinicalAccess::class)->professional($business, auth()->user())?->id === $appointment->professional_id)

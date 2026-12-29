@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BookingPaymentOrder;
+
 use App\Models\BookingRequest;
 use App\Services\AppointmentNotificationService;
 use App\Services\AlternativeSlotFinder;
@@ -43,6 +45,10 @@ class BookingRequestController extends Controller
                 ->with('booking_request_id', $bookingRequest->id);
         }
 
+        if ($appointment instanceof BookingPaymentOrder) {
+            return redirect()->route('agenda.index', ['date' => $bookingRequest->starts_at->toDateString()])
+                ->with('status', 'Horario aceptado. La cita espera el anticipo.');
+        }
         $notifications->appointmentConfirmed($appointment);
 
         return redirect()

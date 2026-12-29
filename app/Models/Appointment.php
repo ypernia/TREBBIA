@@ -46,6 +46,8 @@ class Appointment extends Model
         'occupied_from',
         'occupied_until',
         'status',
+        'agreed_price_minor',
+        'agreed_currency',
         'source_channel',
         'source_reference',
         'idempotency_key',
@@ -56,6 +58,7 @@ class Appointment extends Model
     protected function casts(): array
     {
         return [
+            'agreed_price_minor' => 'integer',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
             'source_metadata' => 'array',
@@ -69,6 +72,11 @@ class Appointment extends Model
             self::SOURCE_PUBLIC_BOOKING => 'Reserva publica',
             self::SOURCE_WHATSAPP => 'WhatsApp',
         ];
+    }
+
+    public function paymentOrder()
+    {
+        return $this->hasOne(BookingPaymentOrder::class);
     }
 
     public function sourceLabel(): string

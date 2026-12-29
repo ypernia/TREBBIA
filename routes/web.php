@@ -1,5 +1,8 @@
 <?php
 
+use App\Http\Controllers\BookingPaymentController;
+
+
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\AppointmentRescheduleController;
 use App\Http\Controllers\Admin\AdminAuditController;
@@ -51,6 +54,10 @@ Route::get('/', function () {
 })->name('home');
 
 Route::get('/reservar/{business:slug}', [PublicBookingController::class, 'show'])->name('public-booking.show');
+Route::get('/pago-de-reserva/{reference}', [BookingPaymentController::class, 'checkout'])
+    ->whereUuid('reference')->middleware(['signed', 'throttle:30,1'])->name('booking-payments.checkout');
+Route::post('/pago-de-reserva/{reference}', [BookingPaymentController::class, 'simulate'])
+    ->whereUuid('reference')->middleware(['signed', 'throttle:30,1'])->name('booking-payments.simulate');
 Route::post('/reservar/{business:slug}', [PublicBookingController::class, 'store'])->name('public-booking.store');
 Route::get('/reservar/{business:slug}/solicitud/{bookingRequest}', [PublicBookingController::class, 'requestConfirmation'])->middleware('signed')->name('public-booking.request-confirmation');
 Route::get('/reservar/{business:slug}/solicitud/{bookingRequest}/propuesta/confirmar', [PublicBookingController::class, 'confirmProposal'])->middleware('signed')->name('public-booking.proposal.confirm');
@@ -89,6 +96,8 @@ Route::middleware('auth')->group(function () {
             Route::get('/', AdminDashboardController::class)->name('dashboard');
             Route::get('/businesses', [AdminBusinessController::class, 'index'])->name('businesses.index');
             Route::get('/businesses/{business}', [AdminBusinessController::class, 'show'])->name('businesses.show');
+            Route::get('/businesses/{business}/recaudos', [BookingPaymentController::class, 'platform'])->name('booking-payments.edit');
+            Route::put('/businesses/{business}/recaudos', [BookingPaymentController::class, 'grant'])->name('booking-payments.grant');
             Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
             Route::post('/users', [AdminUserController::class, 'store'])->name('users.store');
             Route::post('/users/{user}/invitation', [AdminUserController::class, 'resend'])->name('users.invitation');
@@ -99,6 +108,7 @@ Route::middleware('auth')->group(function () {
             Route::get('/payments', [AdminManualPaymentController::class, 'index'])->name('payments.index');
             Route::post('/payments', [AdminManualPaymentController::class, 'store'])->name('payments.store');
             Route::get('/plans', [AdminPlanController::class, 'index'])->name('plans.index');
+            Route::put('/plans/{plan}/recaudos', [BookingPaymentController::class, 'plan'])->name('booking-payments.plan');
             Route::get('/whatsapp', AdminWhatsAppController::class)->name('whatsapp.index');
             Route::get('/audit', AdminAuditController::class)->name('audit.index');
         });
@@ -184,6 +194,11 @@ Route::middleware('auth')->group(function () {
         Route::patch('/recordatorios/{reminder}/enviado', [AutomationController::class, 'markReminderSent'])->name('automations.reminders.sent');
         Route::patch('/recordatorios/{reminder}/omitido', [AutomationController::class, 'skipReminder'])->name('automations.reminders.skip');
         Route::get('/modulos/reportes', ReportController::class)->name('reports.index');
+        Route::get('/modulos/pagos-y-recaudos', [BookingPaymentController::class, 'index'])->name('booking-payments.index');
+        Route::put('/modulos/pagos-y-recaudos', [BookingPaymentController::class, 'configure'])->name('booking-payments.configure');
+        Route::put('/modulos/pagos-y-recaudos/servicios/{service}', [BookingPaymentController::class, 'service'])->name('booking-payments.service');
+        Route::post('/modulos/pagos-y-recaudos/{order}/presencial', [BookingPaymentController::class, 'recordInPerson'])
+            ->whereNumber('order')->name('booking-payments.in-person');
         Route::get('/modulos/membresia', [MembershipController::class, 'index'])->name('membership.index');
         Route::put('/modulos/membresia', [MembershipController::class, 'update'])->name('membership.update');
         Route::get('/modulos/compartir-reservas', SharingController::class)->name('sharing.index');

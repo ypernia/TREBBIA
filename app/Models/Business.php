@@ -91,6 +91,26 @@ class Business extends Model
         return $this->hasMany(BookingRequest::class);
     }
 
+    public function bookingPaymentSetting()
+    {
+        return $this->hasOne(BookingPaymentSetting::class);
+    }
+
+    public function bookingServicePaymentRules()
+    {
+        return $this->hasMany(BookingServicePaymentRule::class);
+    }
+
+    public function bookingPaymentOrders()
+    {
+        return $this->hasMany(BookingPaymentOrder::class);
+    }
+
+    public function bookingPaymentHolds()
+    {
+        return $this->hasMany(BookingPaymentHold::class);
+    }
+
     public function whatsappContacts()
     {
         return $this->hasMany(WhatsAppContact::class);

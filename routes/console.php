@@ -17,6 +17,12 @@ Artisan::command('booking-proposals:expire', function () {
 
 Schedule::command('booking-proposals:expire')->everyFiveMinutes()->withoutOverlapping();
 
+Artisan::command('booking-payments:expire', function (): void {
+    $this->info('Órdenes vencidas: '.app(\App\Services\BookingPayments::class)->expire());
+});
+
+Schedule::command('booking-payments:expire')->everyMinute()->withoutOverlapping();
+
 Artisan::command('google-calendar:sync', function () {
     $count = app(\App\Services\GoogleCalendarSync::class)->run();
     $this->info("Operaciones de calendario revisadas: {$count}");

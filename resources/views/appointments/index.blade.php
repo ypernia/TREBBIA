@@ -5,6 +5,19 @@
 @section('page-title', 'Agenda')
 
 @section('content')
+    @if ($paymentHolds->isNotEmpty())
+        <section class="trebbia-card mb-4 p-4" aria-label="Horarios esperando pago">
+            <h2 class="font-bold">Horarios esperando pago</h2>
+            @foreach ($paymentHolds as $hold)
+                <p class="mt-1 text-sm">
+                    {{ \App\Support\BookingTime::fromInstant($hold->booking['starts_at'], $business->timezone)->format('d/m H:i') }}
+                    · Orden #{{ $hold->booking_payment_order_id }}
+                    · Vence {{ $hold->expires_at->setTimezone($business->timezone)->format('d/m H:i') }}
+                </p>
+            @endforeach
+            <a class="mt-2 inline-block font-semibold text-[#245f57]" href="{{ route('booking-payments.index') }}">Ver recaudos</a>
+        </section>
+    @endif
     @if (session('date_filter_warning'))
         <p role="status" class="mb-4 text-sm">{{ session('date_filter_warning') }}</p>
     @endif

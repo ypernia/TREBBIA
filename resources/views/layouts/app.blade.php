@@ -17,6 +17,11 @@
             ->where('user_id', auth()->id())->where('is_active', true)->count() === 1;
         $nav = [
             ['label' => 'Inicio', 'icon' => 'home', 'href' => route('dashboard'), 'active' => request()->routeIs('dashboard')],
+            ...(($navigationBusiness
+                && (($paymentSetting = app(\App\Services\BookingPaymentPolicy::class)->setting($navigationBusiness)) && $paymentSetting->grant_mode !== 'disabled'
+                    || $navigationBusiness->bookingPaymentOrders()->exists())
+                && $navigationBusiness->businessUsers()->where('user_id', auth()->id())->where('is_active', true)->whereIn('role', ['owner', 'admin'])->exists())
+                ? [['label' => 'Pagos y recaudos', 'icon' => 'card', 'href' => route('booking-payments.index'), 'active' => request()->routeIs('booking-payments.*')]] : []),
             ...(($hasCalendarProfile || ($navigationBusiness && \App\Support\WorkCalendarAccess::manages($navigationBusiness))) ? [
                 ['label' => 'Mi calendario', 'icon' => 'calendar', 'href' => route('work-calendar.index'), 'active' => request()->routeIs('work-calendar.*')],
                 ['label' => 'Disponibilidad', 'icon' => 'calendar', 'href' => route('work-breaks.index'), 'active' => request()->routeIs('work-breaks.*')],

@@ -22,6 +22,7 @@
 
     <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <a href="{{ route('admin.businesses.index') }}" class="text-sm font-bold text-[#0f5f59]">Volver a businesses</a>
+        <a href="{{ route('admin.booking-payments.edit', $business) }}" class="trebbia-button trebbia-button-secondary">Pagos y recaudos</a>
         <a href="{{ route('admin.payments.index', ['q' => $business->slug]) }}" class="trebbia-button">Registrar pago</a>
     </div>
 

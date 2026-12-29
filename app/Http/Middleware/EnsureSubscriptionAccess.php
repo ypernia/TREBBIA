@@ -13,6 +13,7 @@ class EnsureSubscriptionAccess
     private array $allowedWhenLocked = [
         'membership.index',
         'membership.update',
+        'booking-payments.index',
         'settings.index',
         'settings.business.update',
         'clinical-records.show',

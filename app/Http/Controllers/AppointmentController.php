@@ -98,6 +98,10 @@ class AppointmentController extends Controller
 
         return view('appointments.index', [
             'business' => $business,
+            'paymentHolds' => in_array($business->pivot?->role, ['owner', 'admin'], true)
+                ? $business->bookingPaymentHolds()->where('status', 'active')->where('expires_at', '>', now('UTC'))
+                    ->orderBy('expires_at')->limit(8)->get()
+                : collect(),
             'date' => $date,
             'view' => $view,
             'filters' => $filters,
@@ -141,7 +145,12 @@ class AppointmentController extends Controller
     {
         $attributes = $this->validated($request);
 
-        $appointment = $this->booking->createAppointment(app('activeBusiness'), $attributes);
+        $appointment = app(\App\Services\BookingPayments::class)->start(app('activeBusiness'), $attributes);
+
+        if ($appointment instanceof \App\Models\BookingPaymentOrder) {
+            return redirect()->route('agenda.index', ['date' => $attributes['starts_at']->toDateString()])
+                ->with('status', 'Horario retenido. La cita espera el anticipo.');
+        }
 
         if ($appointment->status === Appointment::STATUS_CONFIRMED) {
             $this->notifications->appointmentConfirmed($appointment);
