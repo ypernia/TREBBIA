@@ -2,6 +2,7 @@
     RewriteEngine On
 
     RewriteRule ^build/(.*)$ public/build/$1 [L]
+    RewriteRule ^marketing/site/(site\.css|demo\.js|marca\.svg|agenda\.webp|reservas\.webp|jornada\.webp|clientes\.webp)$ public/marketing/site/$1 [L]
     RewriteRule ^storage/(.*)$ public/storage/$1 [L]
     RewriteRule ^favicon\.ico$ public/favicon.ico [L]
     RewriteRule ^robots\.txt$ public/robots.txt [L]
