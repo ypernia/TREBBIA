@@ -23,6 +23,34 @@ Artisan::command('booking-payments:expire', function (): void {
 
 Schedule::command('booking-payments:expire')->everyMinute()->withoutOverlapping();
 
+Artisan::command('booking-payments:reconcile-test {reference}', function (\App\Services\MercadoPagoSandbox $sandbox, \App\Services\BookingPayments $payments): int {
+    if (! $sandbox->available()) {
+        $this->error('Mercado Pago no está habilitado en este entorno de pruebas.');
+
+        return 1;
+    }
+    $order = \App\Models\BookingPaymentOrder::query()->where('provider', 'mercado_pago_test')
+        ->where('reference', $this->argument('reference'))->first();
+    if (! $order) {
+        $this->error('No existe esa orden de Mercado Pago de prueba.');
+
+        return 1;
+    }
+    try {
+        $records = $sandbox->paymentsFor($order);
+        foreach ($records as $record) {
+            $payments->applyVerifiedSandboxPayment($order, $record);
+        }
+    } catch (\Illuminate\Http\Client\ConnectionException|\Symfony\Component\HttpKernel\Exception\HttpException) {
+        $this->error('La consulta de prueba falló o devolvió un pago que requiere revisión.');
+
+        return 1;
+    }
+    $this->info('Pagos verificados: '.count($records).'. Estado: '.$order->refresh()->statusLabel());
+
+    return 0;
+});
+
 Artisan::command('google-calendar:sync', function () {
     $count = app(\App\Services\GoogleCalendarSync::class)->run();
     $this->info("Operaciones de calendario revisadas: {$count}");

@@ -258,11 +258,9 @@ class PublicBookingController extends Controller
 
     private function redirectToConfirmation(Business $business, Appointment $appointment): RedirectResponse
     {
-        $optional = app(\App\Services\BookingPaymentPolicy::class)->simulatorAvailable()
-            ? $business->bookingPaymentOrders()->where('appointment_id', $appointment->id)
-                ->where('status', 'pending')->where('expires_at', '>', now('UTC'))->first()
-            : null;
-        if ($optional) {
+        $optional = $business->bookingPaymentOrders()->where('appointment_id', $appointment->id)
+            ->where('status', 'pending')->where('expires_at', '>', now('UTC'))->first();
+        if ($optional && app(\App\Services\BookingPaymentPolicy::class)->providerAvailable($business, $optional->provider)) {
             return redirect()->to(BookingPaymentController::link($optional));
         }
 

@@ -198,9 +198,9 @@ class WhatsAppBookingConversationService
         $start = $appointment->localStart($business->timezone);
         $reply = $settings['confirmation_message']."\n\nServicio: {$appointment->service->name}\nFecha: ".$start->format('d/m/Y')."\nHora: ".$start->format('H:i')."\nProfesional: {$appointment->professional->name}";
 
-        if (app(BookingPaymentPolicy::class)->simulatorAvailable()
-            && ($order = $appointment->paymentOrder()->where('status', 'pending')->where('expires_at', '>', now('UTC'))->first())) {
-            $reply .= "\n\nPago opcional: ".app(SimulatedBookingPaymentProvider::class)->checkoutUrl($order);
+        $order = $appointment->paymentOrder()->where('status', 'pending')->where('expires_at', '>', now('UTC'))->first();
+        if ($order && app(BookingPaymentPolicy::class)->providerAvailable($business, $order->provider)) {
+            $reply .= "\n\nPago opcional: ".\App\Http\Controllers\BookingPaymentController::link($order);
         }
 
         return $live && AppointmentCalendar::canExport($appointment)

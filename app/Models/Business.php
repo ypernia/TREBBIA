@@ -101,6 +101,11 @@ class Business extends Model
         return $this->hasMany(BookingServicePaymentRule::class);
     }
 
+    public function mercadoPagoTestAccount()
+    {
+        return $this->hasOne(MercadoPagoTestAccount::class);
+    }
+
     public function bookingPaymentOrders()
     {
         return $this->hasMany(BookingPaymentOrder::class);

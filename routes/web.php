@@ -55,7 +55,13 @@ Route::get('/', function () {
 
 Route::get('/reservar/{business:slug}', [PublicBookingController::class, 'show'])->name('public-booking.show');
 Route::get('/pago-de-reserva/{reference}', [BookingPaymentController::class, 'checkout'])
-    ->whereUuid('reference')->middleware(['signed', 'throttle:30,1'])->name('booking-payments.checkout');
+    ->whereUuid('reference')->middleware('throttle:30,1')->name('booking-payments.checkout');
+Route::post('/pagos/mercado-pago/checkout/{reference}', [BookingPaymentController::class, 'openSandboxCheckout'])
+    ->whereUuid('reference')->middleware('throttle:30,1')->name('booking-payments.mp.checkout');
+Route::post('/webhooks/mercado-pago/pruebas/{account}', [\App\Http\Controllers\MercadoPagoSandboxController::class, 'webhook'])
+    ->whereNumber('account')->middleware('throttle:120,1')->name('booking-payments.mp.webhook');
+Route::get('/pagos/mercado-pago/estado/{reference}', [BookingPaymentController::class, 'sandboxStatus'])
+    ->whereUuid('reference')->middleware('throttle:60,1')->name('booking-payments.mp.status');
 Route::post('/pago-de-reserva/{reference}', [BookingPaymentController::class, 'simulate'])
     ->whereUuid('reference')->middleware(['signed', 'throttle:30,1'])->name('booking-payments.simulate');
 Route::post('/reservar/{business:slug}', [PublicBookingController::class, 'store'])->name('public-booking.store');
@@ -195,6 +201,10 @@ Route::middleware('auth')->group(function () {
         Route::patch('/recordatorios/{reminder}/omitido', [AutomationController::class, 'skipReminder'])->name('automations.reminders.skip');
         Route::get('/modulos/reportes', ReportController::class)->name('reports.index');
         Route::get('/modulos/pagos-y-recaudos', [BookingPaymentController::class, 'index'])->name('booking-payments.index');
+        Route::post('/pagos/mercado-pago/conectar', [\App\Http\Controllers\MercadoPagoSandboxController::class, 'connect'])
+            ->middleware('throttle:10,1')->name('booking-payments.mp.connect');
+        Route::get('/pagos/mercado-pago/retorno', [\App\Http\Controllers\MercadoPagoSandboxController::class, 'callback'])
+            ->middleware('throttle:10,1')->name('booking-payments.mp.callback');
         Route::put('/modulos/pagos-y-recaudos', [BookingPaymentController::class, 'configure'])->name('booking-payments.configure');
         Route::put('/modulos/pagos-y-recaudos/servicios/{service}', [BookingPaymentController::class, 'service'])->name('booking-payments.service');
         Route::post('/modulos/pagos-y-recaudos/{order}/presencial', [BookingPaymentController::class, 'recordInPerson'])

@@ -56,16 +56,28 @@ class BookingPaymentPolicy
         return app()->environment('local', 'testing') && config('booking-payments.simulator');
     }
 
+    public function providerAvailable(Business $business, ?string $provider): bool
+    {
+        return match ($provider) {
+            'simulated' => $this->simulatorAvailable(),
+            'mercado_pago_test' => app(MercadoPagoSandbox::class)->available()
+                && $business->mercadoPagoTestAccount()->where('expires_at', '>', now('UTC'))->exists(),
+            default => false,
+        };
+    }
+
     public function resolve(Business $business, Service $service): ?array
     {
         $setting = $business->bookingPaymentSetting()->first();
-        if (! $setting?->enabled || $setting->provider !== 'simulated' || ! $this->simulatorAvailable()
-            || ! $this->allowed($business, $setting) || $service->price_type !== Service::PRICE_FIXED
+        if (! $setting?->enabled || ! $this->allowed($business, $setting) || $service->price_type !== Service::PRICE_FIXED
             || (int) $service->price_cents <= 0) {
             return null;
         }
 
         $rule = $business->bookingServicePaymentRules()->where('service_id', $service->id)->first() ?? $setting;
+        if (! $this->providerAvailable($business, $setting->provider) && $rule->mode !== 'in_person') {
+            throw ValidationException::withMessages(['payment' => 'El negocio debe restablecer su conexión de pagos.']);
+        }
         $total = (int) $service->price_cents;
         $due = match ($rule->mode) {
             'in_person' => 0,

@@ -6,6 +6,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class BookingPaymentOrder extends Model
 {
+    public function mercadoPagoTestAccount()
+    {
+        return $this->belongsTo(MercadoPagoTestAccount::class);
+    }
+
     public function statusLabel(): string
     {
         return match ($this->status) {

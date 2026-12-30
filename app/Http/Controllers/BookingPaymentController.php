@@ -11,6 +11,7 @@ use App\Models\Plan;
 use App\Models\Service;
 use App\Services\BookingPaymentPolicy;
 use App\Services\BookingPayments;
+use App\Services\MercadoPagoSandbox;
 use App\Support\BookingTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -65,6 +66,8 @@ class BookingPaymentController extends Controller
             'business' => $business, 'setting' => $setting, 'modes' => BookingPaymentPolicy::MODES,
             'canConfigure' => $this->isOwner($request, $business) && $policy->allowed($business, $setting),
             'simulator' => $policy->simulatorAvailable(),
+            'mercadoPago' => app(MercadoPagoSandbox::class)->available(),
+            'mercadoPagoLinked' => $policy->providerAvailable($business, 'mercado_pago_test'),
             'services' => $business->services()->where('price_type', Service::PRICE_FIXED)->orderBy('name')->get(),
             'rules' => $business->bookingServicePaymentRules()->get()->keyBy('service_id'),
             'orders' => $business->bookingPaymentOrders()->with(['appointment', 'movements'])->latest('id')->paginate(20),
@@ -78,16 +81,20 @@ class BookingPaymentController extends Controller
         $business = $this->business($request);
         $data = $this->policyInput($request, false) + $request->validate([
             'enabled' => ['required', 'boolean'],
+            'provider' => ['nullable', Rule::in(['simulated', 'mercado_pago_test'])],
             'payment_minutes' => ['required', 'integer', 'between:5,1440'],
         ]);
         $enabled = (bool) $data['enabled'];
-        abort_if($enabled && ! $policy->simulatorAvailable(), 422, 'El proveedor de pruebas solo está disponible en desarrollo.');
         DB::transaction(function () use ($business, $policy, $data, $enabled): void {
             $business = Business::query()->lockForUpdate()->findOrFail($business->id);
             $setting = $policy->setting($business);
             abort_unless($setting && $policy->allowed($business, $setting), 403);
+            $provider = $data['provider'] ?? $setting->provider ?? 'simulated';
+            if ($enabled && ! $policy->providerAvailable($business, $provider)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['provider' => 'Conecta un proveedor de pruebas antes de activar el módulo.']);
+            }
             $business->bookingPaymentSetting()->updateOrCreate([], [
-                ...$data, 'grant_mode' => $setting->grant_mode, 'provider' => $enabled ? 'simulated' : $setting->provider,
+                ...$data, 'grant_mode' => $setting->grant_mode, 'provider' => $provider,
             ]);
         });
 
@@ -120,6 +127,12 @@ class BookingPaymentController extends Controller
 
     public static function link(BookingPaymentOrder $order): string
     {
+        if ($order->provider === 'mercado_pago_test') {
+            return app(MercadoPagoSandbox::class)->url(route('booking-payments.checkout', [
+                'reference' => $order->reference,
+            ], false));
+        }
+
         return app(\App\Services\SimulatedBookingPaymentProvider::class)->checkoutUrl($order);
     }
 
@@ -138,15 +151,39 @@ class BookingPaymentController extends Controller
         return back()->with('status', 'Capacidad de recaudos actualizada.');
     }
 
-    public function checkout(string $reference, BookingPaymentPolicy $policy)
+    public function checkout(Request $request, string $reference, BookingPaymentPolicy $policy, MercadoPagoSandbox $sandbox)
     {
-        abort_unless($policy->simulatorAvailable(), 404);
-        $order = BookingPaymentOrder::where('provider', 'simulated')->where('reference', $reference)->firstOrFail();
+        abort_unless($request->hasValidSignature() || $sandbox->available(), 403);
+        $order = BookingPaymentOrder::where('reference', $reference)->firstOrFail();
+        if ($order->provider === 'mercado_pago_test') {
+            return $this->sandboxStatus($reference, $sandbox);
+        }
+        abort_unless($request->hasValidSignature(), 403);
+        abort_unless($order->provider === 'simulated' && $policy->simulatorAvailable(), 404);
 
         return view('booking-payments.checkout', [
             'order' => $order,
             'action' => URL::temporarySignedRoute('booking-payments.simulate', now()->addHour(), ['reference' => $reference]),
         ]);
+    }
+
+    public function openSandboxCheckout(string $reference, MercadoPagoSandbox $sandbox)
+    {
+        abort_unless($sandbox->available(), 404);
+        $order = BookingPaymentOrder::where('provider', 'mercado_pago_test')->where('reference', $reference)->firstOrFail();
+        try {
+            return redirect()->away($sandbox->checkout($order, route('booking-payments.mp.status', ['reference' => $reference], false)));
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            abort(503, 'Mercado Pago no respondió. Vuelve a intentar.');
+        }
+    }
+
+    public function sandboxStatus(string $reference, MercadoPagoSandbox $sandbox)
+    {
+        abort_unless($sandbox->available(), 404);
+        $order = BookingPaymentOrder::where('provider', 'mercado_pago_test')->where('reference', $reference)->firstOrFail();
+
+        return response()->view('booking-payments.sandbox-status', ['order' => $order])->header('Cache-Control', 'no-store');
     }
 
     public function simulate(Request $request, string $reference, BookingPayments $payments, BookingPaymentPolicy $policy)

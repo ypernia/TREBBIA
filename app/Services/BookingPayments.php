@@ -17,20 +17,20 @@ class BookingPayments
 
     public function start(Business $business, array $attributes, ?BookingRequest $request = null): Appointment|BookingPaymentOrder
     {
-        if (! $this->policies->simulatorAvailable()) {
+        if (! $this->policies->simulatorAvailable() && ! app(MercadoPagoSandbox::class)->available()) {
             return app(BookingEngine::class)->createAppointment($business, $attributes);
         }
 
         return DB::transaction(function () use ($business, $attributes, $request) {
             $business = Business::query()->lockForUpdate()->findOrFail($business->id);
             $service = $business->services()->where('is_active', true)->findOrFail($attributes['service_id']);
-            $policy = $this->policies->resolve($business, $service);
             $engine = app(BookingEngine::class);
             $reference = $attributes['source_reference'] ?? null;
             $key = $reference ? hash('sha256', ($attributes['source_channel'] ?? 'internal').'|'.$reference) : null;
             if ($key && ($existing = $business->bookingPaymentOrders()->where('request_key', $key)->first())) {
                 return $existing->appointment ?? $existing;
             }
+            $policy = $this->policies->resolve($business, $service);
             if (! $policy) {
                 return $engine->createAppointment($business, $attributes);
             }
@@ -72,6 +72,9 @@ class BookingPayments
                 'currency' => $policy['currency'], 'total_minor' => $policy['total_minor'], 'due_minor' => $policy['due_minor'],
                 'policy' => $policy, 'expires_at' => isset($expires) ? $expires->utc() : ($policy['mode'] === 'optional' ? now('UTC')->addMinutes($policy['minutes']) : null),
             ]);
+            if ($order->provider === 'mercado_pago_test') {
+                $order->forceFill(['mercado_pago_test_account_id' => $business->mercadoPagoTestAccount()->firstOrFail()->id])->save();
+            }
             if ($appointment) {
                 return $appointment;
             }
@@ -93,10 +96,44 @@ class BookingPayments
         abort_unless($this->policies->simulatorAvailable() && $order->provider === 'simulated' && $order->due_minor > 0, 404);
         abort_unless(in_array($result, ['processing', 'rejected', 'approved'], true), 422);
 
-        return DB::transaction(function () use ($order, $result) {
+        return $this->applyResult($order, $result, 'simulated:'.$order->reference);
+    }
+
+    public function applyVerifiedSandboxPayment(BookingPaymentOrder $order, array $payment): BookingPaymentOrder
+    {
+        $id = (string) ($payment['id'] ?? '');
+        $amount = $payment['transaction_amount'] ?? null;
+        $account = $order->mercadoPagoTestAccount()->where('business_id', $order->business_id)->first();
+        abort_unless(app(MercadoPagoSandbox::class)->available() && $order->provider === 'mercado_pago_test' && $account
+            && preg_match('/^\d{1,30}$/D', $id) && ($payment['live_mode'] ?? null) === false
+            && ($payment['external_reference'] ?? null) === $order->reference
+            && (string) ($payment['collector_id'] ?? '') === $account->seller_id
+            && ($payment['currency_id'] ?? null) === $order->currency
+            && (is_int($amount) || is_float($amount)) && abs($amount * 100 - $order->due_minor) < 0.00001, 422);
+        $result = match ($payment['status'] ?? null) {
+            'approved' => 'approved',
+            'pending', 'in_process', 'authorized' => 'processing',
+            'rejected', 'cancelled' => 'rejected',
+            default => null,
+        };
+        if (! $result) {
+            return $order;
+        }
+
+        return $this->applyResult($order, $result, 'mp-test:'.$account->id.':'.$id);
+    }
+
+    private function applyResult(BookingPaymentOrder $order, string $result, string $reference): BookingPaymentOrder
+    {
+        return DB::transaction(function () use ($order, $result, $reference) {
             $business = Business::query()->lockForUpdate()->findOrFail($order->business_id);
             $order = $business->bookingPaymentOrders()->lockForUpdate()->findOrFail($order->id);
             if (in_array($order->status, ['paid', 'review'], true)) {
+                if ($result === 'approved') {
+                    $order->movements()->firstOrCreate(['business_id' => $business->id, 'external_reference' => $reference], [
+                        'kind' => 'unapplied', 'currency' => $order->currency, 'amount_minor' => $order->due_minor,
+                    ]);
+                }
                 return $order;
             }
             $hold = $order->hold()->first();
@@ -110,7 +147,7 @@ class BookingPayments
 
             $late = ! $order->expires_at?->isFuture() || ! in_array($order->status, ['pending', 'processing', 'rejected'], true)
                 || ($hold && ($hold->status !== 'active' || $hold->booking['timezone'] !== $business->timezone));
-            $movement = $order->movements()->firstOrCreate(['business_id' => $business->id, 'external_reference' => 'simulated:'.$order->reference], [
+            $movement = $order->movements()->firstOrCreate(['business_id' => $business->id, 'external_reference' => $reference], [
                 'kind' => 'online', 'currency' => $order->currency, 'amount_minor' => $order->due_minor,
             ]);
             if ($late || ($order->appointment_id && (! $order->appointment || $order->appointment->status === Appointment::STATUS_CANCELLED))) {
@@ -153,7 +190,7 @@ class BookingPayments
                 }
             }
             $order->update(['status' => 'paid']);
-            if ($hold && $order->appointment) {
+            if ($hold && $order->appointment && $order->provider === 'simulated') {
                 DB::afterCommit(fn () => app(AppointmentNotificationService::class)->appointmentConfirmed($order->appointment));
             }
 
