@@ -50,6 +50,12 @@ Route::get('/', function () {
         : redirect()->route('dashboard');
 })->name('home');
 
+Route::get('/soluciones/{sector}', [\App\Http\Controllers\CommercialPageController::class, 'sector'])->name('commercial.sector');
+Route::get('/sitemap.xml', [\App\Http\Controllers\CommercialPageController::class, 'sitemap'])->name('commercial.sitemap');
+
+Route::get('/soluciones/{sector}', [\App\Http\Controllers\CommercialPageController::class, 'sector'])->name('commercial.sector');
+Route::get('/sitemap.xml', [\App\Http\Controllers\CommercialPageController::class, 'sitemap'])->name('commercial.sitemap');
+
 Route::get('/reservar/{business:slug}', [PublicBookingController::class, 'show'])->name('public-booking.show');
 Route::post('/reservar/{business:slug}', [PublicBookingController::class, 'store'])->name('public-booking.store');
 Route::get('/reservar/{business:slug}/solicitud/{bookingRequest}', [PublicBookingController::class, 'requestConfirmation'])->middleware('signed')->name('public-booking.request-confirmation');

@@ -1,297 +1,65 @@
-@extends('layouts.auth')
-
-@section('title', 'TREBBIA | Centro Inteligente de Reservas y Agendamiento')
-
+@extends('commercial.layout')
+@section('title', 'TREBBIA | Agenda y gestión para negocios de servicios')
+@section('description', 'Recibe reservas en línea y organiza citas, horarios, clientes y profesionales desde una sola agenda. Explora TREBBIA sin registro.')
 @section('content')
-    @php
-        $navItems = [
-            ['label' => 'La plataforma', 'href' => '#plataforma'],
-            ['label' => 'Canales', 'href' => '#canales'],
-            ['label' => 'Así funciona', 'href' => '#funciona'],
-            ['label' => 'Beneficios', 'href' => '#beneficios'],
-            ['label' => 'Capacidades', 'href' => '#capacidades'],
-            ['label' => 'Planes', 'href' => '#planes'],
-            ['label' => 'Confianza', 'href' => '#confianza'],
-        ];
-
-        $channels = [
-            ['name' => 'WhatsApp', 'copy' => 'Solicitudes por chat convertidas en citas con fecha, servicio y responsable.'],
-            ['name' => 'Enlace público', 'copy' => 'Reservas directas cuando el cliente prefiere elegir su horario.'],
-            ['name' => 'Recepción', 'copy' => 'Citas registradas por tu equipo desde llamadas, visitas o mensajes.'],
-            ['name' => 'Redes sociales', 'copy' => 'Conversaciones de campañas y perfiles organizadas en una agenda real.'],
-        ];
-
-        $benefits = [
-            'Agenda clara',
-            'Menos ausencias',
-            'Clientes con historial',
-            'Equipo sincronizado',
-            'Reservas multicanal',
-            'Decisiones con datos',
-        ];
-
-        $capabilities = [
-            'Agenda inteligente',
-            'WhatsApp',
-            'Reserva pública',
-            'Clientes',
-            'Servicios',
-            'Profesionales',
-            'Recursos',
-            'Automatizaciones',
-            'Reportes',
-            'Roles',
-            'Planes',
-            'Multi-negocio',
-        ];
-
-        $plans = [
-            ['name' => 'Esencial', 'copy' => 'Para negocios pequeños que quieren ordenar su agenda, clientes y reservas desde una base real de operación.'],
-            ['name' => 'Profesional', 'copy' => 'Para equipos que necesitan más capacidad, automatizaciones, WhatsApp asistido y reportes completos.'],
-            ['name' => 'Empresarial', 'copy' => 'Para operaciones con varias sedes, más volumen, equipo completo y acompañamiento prioritario.'],
-        ];
-
-        $productCards = [
-            ['title' => 'Visualiza tu día de forma clara.', 'copy' => 'Consulta citas, profesionales, horarios disponibles y próximos servicios desde una agenda central.'],
-            ['title' => 'Toda la información de tus clientes.', 'copy' => 'Mantén datos, contacto e historial listos para cada atención.'],
-            ['title' => 'Organiza tu equipo y disponibilidad.', 'copy' => 'Configura profesionales, servicios, horarios y recursos sin complicarte.'],
-        ];
-
-        $steps = [
-            ['title' => 'Configura tu negocio', 'copy' => 'Servicios, profesionales, recursos y horarios.'],
-            ['title' => 'Organiza tu agenda', 'copy' => 'Centraliza citas, disponibilidad y responsables.'],
-            ['title' => 'Recibe reservas', 'copy' => 'Gestiona solicitudes desde TREBBIA, WhatsApp y enlace público.'],
-        ];
-
-        $trustItems = [
-            ['title' => 'Información reservada', 'copy' => 'Los datos de clientes, agenda e historial operativo se manejan como información confidencial del negocio.'],
-            ['title' => 'Acceso por roles', 'copy' => 'Cada usuario entra con permisos según su rol dentro del negocio, sin mezclar información entre empresas.'],
-            ['title' => 'Soporte controlado', 'copy' => 'El acceso a información sensible debe tener motivo, autorización y trazabilidad cuando aplique.'],
-        ];
-    @endphp
-
-    <div class="min-h-screen bg-[var(--trebbia-bg)] text-[var(--trebbia-ink)]">
-        <header class="sticky top-0 z-40 border-b border-[var(--trebbia-line)] bg-[rgba(251,250,247,0.9)] backdrop-blur">
-            <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4 sm:gap-5 sm:px-5 sm:py-6 lg:px-8">
-                <a href="{{ route('home') }}" class="shrink-0" aria-label="trebbia">
-                    <x-trebbia-logo class="w-48 sm:w-72 lg:w-96" />
-                </a>
-
-                <nav class="hidden items-center gap-7 xl:flex" aria-label="Menú principal">
-                    @foreach ($navItems as $item)
-                        <a class="text-sm font-medium text-[var(--trebbia-muted)] hover:text-[var(--trebbia-petrol)]" href="{{ $item['href'] }}">{{ $item['label'] }}</a>
-                    @endforeach
-                </nav>
-
-                <div class="flex items-center gap-2">
-                    <a class="hidden rounded-md px-4 py-2 text-sm font-medium text-[var(--trebbia-muted)] hover:bg-white sm:inline-flex" href="{{ route('login') }}">Entrar</a>
-                    <a class="whitespace-nowrap rounded-md bg-[var(--trebbia-petrol)] px-3 py-2 text-sm font-medium text-white shadow-sm hover:bg-[var(--trebbia-petrol-dark)] sm:px-4" href="{{ route('register') }}">Crear cuenta</a>
-                </div>
-            </div>
-        </header>
-
-        <main>
-            <section class="overflow-hidden px-4 pb-12 pt-7 sm:px-5 sm:pb-14 sm:pt-10 lg:px-8">
-                <div class="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
-                    <div>
-                        <x-trebbia-logo class="mb-7 w-full max-w-[19rem] sm:max-w-[34rem]" />
-                        <p class="trebbia-commercial-kicker">Reservas multicanal</p>
-                        <h1 class="trebbia-commercial-title mt-5 max-w-3xl text-3xl sm:text-5xl lg:text-6xl">
-                            Tu agenda, tu equipo y tus clientes. Todo en un solo lugar.
-                        </h1>
-                        <p class="mt-6 max-w-xl text-lg leading-8 text-[var(--trebbia-muted)]">
-                            TREBBIA centraliza reservas, clientes, profesionales, servicios y recursos para que puedas dedicar menos tiempo a organizar y más tiempo a tu negocio.
-                        </p>
-                        <div class="mt-8 flex flex-col gap-3 sm:flex-row">
-                            <a class="inline-flex min-h-12 items-center justify-center rounded-md bg-[var(--trebbia-petrol)] px-6 text-base font-medium text-white hover:bg-[var(--trebbia-petrol-dark)]" href="{{ route('register') }}">Crear mi cuenta</a>
-                            <a class="inline-flex min-h-12 items-center justify-center rounded-md border border-[var(--trebbia-line)] bg-white px-6 text-base font-medium text-[var(--trebbia-petrol)] hover:border-[var(--trebbia-aqua)]" href="#funciona">Ver cómo funciona</a>
-                        </div>
-                    </div>
-
-                    <figure class="trebbia-commercial-card p-4">
-                        <div class="overflow-hidden rounded-2xl border border-[var(--trebbia-line)] bg-white">
-                            <div class="flex items-center gap-2 border-b border-[var(--trebbia-line)] bg-[var(--trebbia-bg-soft)] px-4 py-3">
-                                <span class="h-2.5 w-2.5 rounded-full bg-[var(--trebbia-aqua)]"></span>
-                                <span class="h-2.5 w-2.5 rounded-full bg-[var(--trebbia-blue-soft)]"></span>
-                                <span class="h-2.5 w-2.5 rounded-full bg-[var(--trebbia-petrol)]"></span>
-                            </div>
-                            <x-marketing-screen screen="dashboard" />
-                        </div>
-                    </figure>
-                </div>
-            </section>
-
-            <section id="plataforma" class="bg-white px-5 py-16 lg:px-8">
-                <div class="mx-auto max-w-7xl">
-                    <div class="max-w-2xl">
-                        <p class="trebbia-commercial-kicker">La plataforma</p>
-                        <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">Todo tu negocio, organizado en un solo lugar.</h2>
-                        <p class="mt-4 text-base leading-7 text-[var(--trebbia-muted)]">TREBBIA conecta tu agenda, clientes, equipo y servicios en una plataforma sencilla de utilizar.</p>
-                    </div>
-
-                    <div class="mt-10 grid gap-6">
-                        <article class="grid gap-6 rounded-3xl border border-[var(--trebbia-line)] bg-[var(--trebbia-bg)] p-4 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
-                            <div class="overflow-hidden rounded-2xl border border-[var(--trebbia-line)] bg-white shadow-sm">
-                                <x-marketing-screen screen="agenda" />
-                            </div>
-                            <div class="p-3 lg:p-8">
-                                <h3 class="text-2xl font-semibold">{{ $productCards[0]['title'] }}</h3>
-                                <p class="mt-3 text-base leading-7 text-[var(--trebbia-muted)]">{{ $productCards[0]['copy'] }}</p>
-                            </div>
-                        </article>
-
-                        <div class="grid gap-6 lg:grid-cols-2">
-                            @foreach (array_slice($productCards, 1) as $card)
-                                <article class="rounded-3xl border border-[var(--trebbia-line)] bg-white p-4">
-                                    <div class="overflow-hidden rounded-2xl border border-[var(--trebbia-line)] bg-white shadow-sm">
-                                        <x-marketing-screen :screen="$loop->first ? 'clientes' : 'equipo'" />
-                                    </div>
-                                    <div class="p-3 pt-6">
-                                        <h3 class="text-2xl font-semibold">{{ $card['title'] }}</h3>
-                                        <p class="mt-3 text-base leading-7 text-[var(--trebbia-muted)]">{{ $card['copy'] }}</p>
-                                    </div>
-                                </article>
-                            @endforeach
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <section class="bg-[var(--trebbia-bg)] px-5 py-16 lg:px-8">
-                <div class="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:items-center">
-                    <div>
-                        <p class="trebbia-commercial-kicker">Producto real</p>
-                        <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">La plataforma para organizar y automatizar negocios que trabajan con citas.</h2>
-                    </div>
-                    <div class="grid gap-4 md:grid-cols-3">
-                        @foreach (['Reservas', 'Clientes', 'Equipo'] as $item)
-                            <article class="rounded-2xl border border-[var(--trebbia-line)] bg-white p-5">
-                                <div class="mb-5 h-24 rounded-xl bg-[var(--trebbia-bg-soft)] p-4">
-                                    <div class="h-full rounded-lg bg-[var(--trebbia-aqua-soft)]"></div>
-                                </div>
-                                <h3 class="text-xl font-semibold">{{ $item }}</h3>
-                                <p class="mt-2 text-sm leading-6 text-[var(--trebbia-muted)]">Módulos conectados para que cada cita tenga contexto y seguimiento.</p>
-                            </article>
-                        @endforeach
-                    </div>
-                </div>
-            </section>
-
-            <section id="funciona" class="bg-white px-5 py-16 lg:px-8">
-                <div class="mx-auto max-w-7xl">
-                    <div class="max-w-2xl">
-                        <p class="trebbia-commercial-kicker">Así funciona</p>
-                        <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">Tres pasos para pasar del desorden al control.</h2>
-                    </div>
-                    <div class="mt-10 grid gap-5 lg:grid-cols-3">
-                        @foreach ($steps as $step)
-                            <article class="rounded-3xl border border-[var(--trebbia-line)] bg-[var(--trebbia-bg)] p-5">
-                                <div class="mb-6 overflow-hidden rounded-2xl border border-[var(--trebbia-line)] bg-white">
-                                    <x-marketing-screen :screen="$loop->first ? 'configuracion' : ($loop->iteration === 2 ? 'agenda' : 'dashboard')" />
-                                </div>
-                                <span class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--trebbia-aqua-soft)] text-sm font-semibold text-[var(--trebbia-petrol)]">{{ $loop->iteration }}</span>
-                                <h3 class="mt-5 text-xl font-semibold">{{ $step['title'] }}</h3>
-                                <p class="mt-3 text-sm leading-6 text-[var(--trebbia-muted)]">{{ $step['copy'] }}</p>
-                            </article>
-                        @endforeach
-                    </div>
-                </div>
-            </section>
-
-            <section id="canales" class="bg-[var(--trebbia-bg-soft)] px-5 py-16 lg:px-8">
-                <div class="mx-auto max-w-7xl">
-                    <div class="max-w-2xl">
-                        <p class="trebbia-commercial-kicker">Canales</p>
-                        <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">Tus clientes llegan por muchos caminos. La operación vive en uno.</h2>
-                    </div>
-                    <div class="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                        @foreach ($channels as $channel)
-                            <article class="rounded-2xl border border-[var(--trebbia-line)] bg-white p-5">
-                                <div class="mb-5 flex h-32 items-end rounded-xl bg-[var(--trebbia-surface-muted)] p-3">
-                                    <span class="h-12 w-12 rounded-full bg-[var(--trebbia-aqua)]"></span>
-                                    <span class="ml-3 h-16 flex-1 rounded-xl bg-[var(--trebbia-blue-soft)]"></span>
-                                </div>
-                                <h3 class="text-xl font-semibold">{{ $channel['name'] }}</h3>
-                                <p class="mt-3 text-sm leading-6 text-[var(--trebbia-muted)]">{{ $channel['copy'] }}</p>
-                            </article>
-                        @endforeach
-                    </div>
-                </div>
-            </section>
-
-            <section id="beneficios" class="bg-[var(--trebbia-bg)] px-5 py-16 lg:px-8">
-                <div class="mx-auto max-w-7xl">
-                    <div class="max-w-2xl">
-                        <p class="trebbia-commercial-kicker">Beneficios</p>
-                        <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">La agenda deja de sentirse como una preocupación diaria.</h2>
-                    </div>
-                    <div class="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        @foreach ($benefits as $benefit)
-                            <div class="rounded-2xl border border-[var(--trebbia-line)] bg-white p-5">
-                                <span class="mb-5 block h-2 w-12 rounded-full bg-[var(--trebbia-aqua)]"></span>
-                                <p class="text-lg font-medium">{{ $benefit }}</p>
-                            </div>
-                        @endforeach
-                    </div>
-                </div>
-            </section>
-
-            <section id="capacidades" class="bg-white px-5 py-16 lg:px-8">
-                <div class="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[0.8fr_1.2fr] lg:items-center">
-                    <div>
-                        <p class="trebbia-commercial-kicker">Capacidades</p>
-                        <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">Una operación completa, fácil de entender.</h2>
-                    </div>
-                    <div class="flex flex-wrap gap-3">
-                        @foreach ($capabilities as $capability)
-                            <span class="rounded-full border border-[var(--trebbia-line)] bg-[var(--trebbia-bg-soft)] px-4 py-3 text-sm font-medium text-[var(--trebbia-ink)]">{{ $capability }}</span>
-                        @endforeach
-                    </div>
-                </div>
-            </section>
-
-            <section id="confianza" class="bg-[var(--trebbia-bg)] px-5 py-16 lg:px-8">
-                <div class="mx-auto max-w-7xl">
-                    <div class="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
-                        <div>
-                            <p class="trebbia-commercial-kicker">Confianza</p>
-                            <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">Tu información y la de tus clientes se maneja con reserva.</h2>
-                            <p class="mt-5 max-w-xl text-base leading-7 text-[var(--trebbia-muted)]">
-                                TREBBIA fue pensada para negocios que necesitan orden, trazabilidad y privacidad en su operación diaria. Cada empresa conserva el control de sus datos, usuarios, agenda y clientes.
-                            </p>
-                        </div>
-                        <div class="grid gap-4">
-                            @foreach ($trustItems as $item)
-                                <article class="rounded-2xl border border-[var(--trebbia-line)] bg-white p-5">
-                                    <span class="mb-5 block h-2 w-12 rounded-full bg-[var(--trebbia-aqua)]"></span>
-                                    <h3 class="text-xl font-semibold">{{ $item['title'] }}</h3>
-                                    <p class="mt-3 text-sm leading-6 text-[var(--trebbia-muted)]">{{ $item['copy'] }}</p>
-                                </article>
-                            @endforeach
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <section id="planes" class="bg-[var(--trebbia-bg-soft)] px-5 py-16 lg:px-8">
-                <div class="mx-auto max-w-7xl">
-                    <div class="max-w-2xl">
-                        <p class="trebbia-commercial-kicker">Planes</p>
-                        <h2 class="trebbia-commercial-title mt-4 text-3xl sm:text-4xl">Empieza simple. Escala con calma.</h2>
-                    </div>
-                    <div class="mt-10 grid gap-5 lg:grid-cols-3">
-                        @foreach ($plans as $plan)
-                            <article class="rounded-2xl border border-[var(--trebbia-line)] bg-white p-6">
-                                <h3 class="text-3xl font-semibold">{{ $plan['name'] }}</h3>
-                                <p class="mt-4 min-h-24 text-sm leading-6 text-[var(--trebbia-muted)]">{{ $plan['copy'] }}</p>
-                                <a class="mt-6 inline-flex min-h-11 w-full items-center justify-center rounded-md bg-[var(--trebbia-petrol)] px-4 text-sm font-medium text-white hover:bg-[var(--trebbia-petrol-dark)]" href="{{ route('register') }}">Empezar</a>
-                            </article>
-                        @endforeach
-                    </div>
-                </div>
-            </section>
-        </main>
-
-        @include('partials.marketing-footer')
-    </div>
+<section class="hero wrap">
+<div class="hero-copy"><p class="kicker">Gestión para negocios de servicios</p>
+<h1>Gestiona tu negocio desde tu agenda.</h1>
+<p class="lead">Recibe reservas, organiza horarios y coordina clientes, servicios y equipo desde un solo lugar.</p>
+<div class="actions">
+    @include('commercial.start')
+    <a class="button ghost" href="#demo">Explorar demo sin registro</a>
+</div>
+</div>
+<figure class="preview"><div class="window"><span>Agenda semanal</span><a href="{{ asset('marketing/site') }}/agenda.webp">Ampliar captura</a></div><img src="{{ asset('marketing/site') }}/agenda.webp" width="1260" height="709" alt="Captura de la agenda semanal de TREBBIA con una cita de demostración ficticia de Vital Motion"></figure>
+</section>
+<span id="plataforma"></span><span id="beneficios"></span><span id="capacidades"></span>
+<section id="producto" class="product"><div class="wrap">
+<h2>De la reserva a la atención</h2>
+<div class="cards">
+<article><h3>Recibe reservas</h3><p>Comparte tu enlace por WhatsApp, redes o QR. El cliente puede elegir servicio, profesional y horario disponible.</p></article>
+<article><h3>Coordina el día</h3><p>Organiza horarios, descansos y bloqueos. Revisa solicitudes, confirma citas o propone otra hora.</p></article>
+<article><h3>Consulta el historial</h3><p>Revisa las citas, los datos de contacto y la actividad de tus servicios y profesionales.</p></article>
+</div></div></section>
+<span id="funciona"></span><span id="canales"></span>
+<section id="demo" class="wrap section">
+<div class="section-head"><div><p class="kicker">Recorrido sin registro</p><h2>Explora TREBBIA</h2></div><p>Capturas del producto con datos ficticios. Recorre la reserva, la agenda y el historial del negocio.</p></div>
+<div class="demo-layout">
+<nav aria-label="Vistas de la demostración" class="demo-steps">
+<button type="button" data-shot="reservas" aria-pressed="true"><strong>1. Reservar</strong><span>El cliente elige cuándo venir.</span></button>
+<button type="button" data-shot="agenda" aria-pressed="false"><strong>2. Ver la agenda</strong><span>El negocio consulta las citas confirmadas.</span></button>
+<button type="button" data-shot="jornada" aria-pressed="false"><strong>3. Consultar la jornada</strong><span>El equipo revisa su disponibilidad.</span></button>
+<button type="button" data-shot="clientes" aria-pressed="false"><strong>4. Ver clientes</strong><span>El negocio accede al historial de citas.</span></button>
+</nav>
+<figure class="preview demo-window"><div class="window"><span id="shot-title" aria-live="polite">Portal de reservas</span><a id="shot-link" href="{{ asset('marketing/site') }}/reservas.webp">Ampliar captura</a></div><img id="shot" src="{{ asset('marketing/site') }}/reservas.webp" width="1260" height="709" alt="Portal público de reservas con servicio, profesional y horarios"></figure>
+</div>
+</section>
+<section id="sectores" class="product"><div class="wrap">
+<h2>TREBBIA para tu tipo de negocio</h2>
+<div class="cards sectors">
+<article><h3><a class="text-link" href="{{ route('commercial.sector', 'fisioterapia') }}">Fisioterapia</a></h3><p>Organiza valoraciones, citas de seguimiento y expedientes con acceso profesional autorizado.</p></article>
+<article><h3>Consultorios</h3><p>Coordina consultas, profesionales y espacios. La historia clínica se habilita según actividad y acceso.</p></article>
+<article><h3><a class="text-link" href="{{ route('commercial.sector', 'barberias') }}">Barberías</a></h3><p>Publica servicios y deja que el cliente elija cuándo atenderse y con quién.</p></article>
+<article><h3>Belleza y spa</h3><p>Gestiona distintas duraciones, tiempos de preparación y jornadas del equipo.</p></article>
+</div></div></section>
+<section id="planes" class="wrap section">
+<div class="section-head"><div><p class="kicker">Planes para cada etapa</p><h2>Encuentra tu plan</h2></div><p>{{ config('trebbia.trial.days') }} días para probar TREBBIA. Precios de catálogo en pesos colombianos.</p></div>
+@include('commercial.plans')
+</section>
+<section id="preguntas" class="product"><div class="wrap faq">
+<h2>Preguntas frecuentes</h2>
+<details><summary>¿Mis clientes necesitan crear una cuenta para reservar?</summary><p>Pueden usar el enlace público cuando el negocio lo habilita. El negocio decide si las solicitudes requieren confirmación manual.</p></details>
+<details><summary>¿Cómo funciona WhatsApp?</summary><p>Puedes compartir el enlace de reservas y contactar clientes. La conversación automatizada requiere un plan compatible y activación con Meta.</p></details>
+<details><summary>¿Quién puede consultar la historia clínica?</summary><p>Los profesionales autorizados para ese expediente. Aplica a negocios elegibles y la nota clínica queda dentro de TREBBIA.</p></details>
+</div></section>
+<section id="confianza" class="wrap section">
+    <p class="kicker">Confianza</p>
+    <h2>Tu información y la de tus clientes se maneja con reserva</h2>
+    <p class="lead">Tu equipo accede según su rol. Los expedientes clínicos se consultan desde perfiles profesionales autorizados.</p>
+    <a class="text-link" href="{{ route('legal.privacy') }}">Consultar la política de privacidad</a>
+</section>
+<section class="wrap section commercial-end">
+    <h2>Empieza con tu primera reserva</h2>
+    <div class="actions">@include('commercial.start') <a class="button ghost" href="#demo">Ver el recorrido</a></div>
+</section>
 @endsection
